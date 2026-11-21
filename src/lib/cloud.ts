@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { liveQuery } from 'dexie'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
-import { db, outboxKey, SYNC_TABLES, type SyncTable } from '../db/db'
+import { db, FIRST_SYNC_TABLES, outboxKey, SYNC_TABLES, type SyncTable } from '../db/db'
 import { ask } from '../components/confirm'
 
 /**
@@ -165,7 +165,7 @@ async function begin(userId: string, email?: string) {
 async function firstSync(userId: string) {
   const { count, error } = await client().from('records').select('id', { count: 'exact', head: true }).eq('deleted', false)
   if (error) throw error
-  const localData = (await db.customers.count()) + (await db.orders.count()) + (await db.payments.count())
+  const localData = (await db.customers.count()) + (await db.orders.count()) + (await db.payments.count()) + (await db.recipes.count())
   if (!count) {
     await enqueueAll()
   } else if (localData === 0) {
@@ -173,8 +173,10 @@ async function firstSync(userId: string) {
   } else {
     const orders = await db.orders.count()
     const customers = await db.customers.count()
+    const recipes = await db.recipes.count()
+    const here = [orders && `${orders} sipariş`, customers && `${customers} müşteri`, recipes && `${recipes} tarif`].filter(Boolean).join(', ')
     const useCloud = await ask(
-      `Bu cihazda ${orders} sipariş ve ${customers} müşteri kayıtlı; bulutta da kayıtlarınız var.\n\n` +
+      `Bu cihazda ${here} kayıtlı; bulutta da kayıtlarınız var.\n\n` +
         `• “Birleştir”: bu cihazdakiler de buluta eklenir, tüm cihazlarda görünür.\n` +
         `• “Buluttakileri kullan”: bu cihazdaki kayıtlar silinir, buluttakiler gelir.`,
       { confirmLabel: 'Buluttakileri kullan', cancelLabel: 'Birleştir', danger: true },
@@ -229,6 +231,7 @@ async function run() {
       if (!meta || meta.userId !== uid) await firstSync(uid)
       ready = true
     }
+    await pullNewTables()
     const pushed = await push()
     await pull()
     if (pushed && channel) channel.send({ type: 'broadcast', event: 'changed', payload: {} }).catch(() => {})
@@ -301,11 +304,12 @@ async function removeImage(id: string) {
   await db.syncmeta.delete(`up:${id}`)
 }
 
-async function fetchSince(since: string | null): Promise<RemoteRow[]> {
+async function fetchSince(since: string | null, tables?: string[]): Promise<RemoteRow[]> {
   const out: RemoteRow[] = []
   let from = since
   for (;;) {
     let q = client().from('records').select('tbl,id,data,deleted,updated_at').order('updated_at').limit(1000)
+    if (tables) q = q.in('tbl', tables)
     if (from) q = q.gte('updated_at', from)
     const { data, error } = await q
     if (error) throw error
@@ -316,6 +320,19 @@ async function fetchSince(since: string | null): Promise<RemoteRow[]> {
     from = last
   }
   return out
+}
+
+/**
+ * Uygulamaya sonradan eklenen tablolar (ör. tarifler): eski sürümdeki bir cihaz bunların satırlarını
+ * atlamış olabilir; bu cihazda bir kez baştan çekilir.
+ */
+async function pullNewTables() {
+  const known = (await getMeta<string[]>('tables')) ?? FIRST_SYNC_TABLES
+  const missing = SYNC_TABLES.filter((t) => !known.includes(t))
+  if (!missing.length) return
+  const rows = await fetchSince(null, missing)
+  if (rows.length) await applyRows(rows, false)
+  await setMeta('tables', [...SYNC_TABLES])
 }
 
 /** Diğer cihazlardaki değişiklikleri çeker */

@@ -391,6 +391,7 @@ function DataCard() {
     customers: await db.customers.count(),
     orders: await db.orders.count(),
     images: await db.images.count(),
+    recipes: await db.recipes.count(),
   }))
 
   useEffect(() => {
@@ -411,9 +412,10 @@ function DataCard() {
         düzenli olarak (haftada bir) yedek alın. Yedek dosyası fotoğrafları da içerir; başka bir cihazda “Yedeği geri yükle” ile
         açabilirsiniz.
       </p>
-      <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
         <Info label="Müşteri" value={counts?.customers ?? '–'} />
         <Info label="Sipariş" value={counts?.orders ?? '–'} />
+        <Info label="Tarif" value={counts?.recipes ?? '–'} />
         <Info label="Görsel" value={counts?.images ?? '–'} />
         <Info label="Kullanılan alan" value={mb(storage.usage)} />
       </div>

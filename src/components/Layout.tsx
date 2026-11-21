@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  BookOpen,
   CalendarDays,
   ChartColumn,
   ClipboardList,
@@ -35,6 +36,7 @@ const NAV: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
   { to: '/ozel-gunler', label: 'Özel günler', icon: <Gift size={20} /> },
   { to: '/fiyat-listesi', label: 'Fiyat listesi', icon: <Tags size={20} /> },
   { to: '/katalog', label: 'Katalog', icon: <Images size={20} /> },
+  { to: '/tarifler', label: 'Tarifler', icon: <BookOpen size={20} /> },
   { to: '/stok', label: 'Stok', icon: <Package size={20} /> },
   { to: '/raporlar', label: 'Raporlar', icon: <ChartColumn size={20} /> },
   { to: '/ayarlar', label: 'Ayarlar', icon: <SettingsIcon size={20} /> },

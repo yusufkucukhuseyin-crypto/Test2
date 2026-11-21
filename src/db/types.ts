@@ -112,7 +112,10 @@ export type ImageKind = 'referans' | 'taslak' | 'onay' | 'final'
 
 export interface OrderImage {
   id: ID
+  /** Siparişe bağlı değilse boş */
   orderId: ID
+  /** Tarif görseli ise tarifin kimliği (final: ürün fotoğrafı, referans: tarif sayfası) */
+  recipeId?: ID
   kind: ImageKind
   blob: Blob
   thumb: Blob
@@ -246,4 +249,33 @@ export interface Settings {
   logo?: string
   /** Son yedek alma zamanı (ms) */
   lastBackupAt?: number
+}
+
+/** Tarif defteri kaydı */
+export interface Recipe {
+  id: ID
+  title: string
+  /** Kategori: Kremalar, Pandispanya… */
+  category: string
+  /** Hangi kurs / kitap / defterden */
+  source?: string
+  /** Kaynaktaki sıra */
+  order?: number
+  /** Verim: "2 adet 20 cm kalıp", "24 adet" */
+  yield?: string
+  /** Pişirme: "170°C · 35–40 dk" */
+  bake?: string
+  /** Malzemeler: her satır bir malzeme; iki nokta ile biten satır bölüm başlığı ("Krema için:") */
+  ingredients: string
+  /** Yapılışı: her satır bir adım; iki nokta ile biten satır bölüm başlığı */
+  steps: string
+  /** Notlar / püf noktaları */
+  notes?: string
+  /** Pasta kurgusu: bu tarifi oluşturan diğer tarifler */
+  parts?: ID[]
+  favorite?: 0 | 1
+  /** Kapak görseli (images.id) */
+  coverId?: ID
+  createdAt: number
+  updatedAt: number
 }

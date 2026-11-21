@@ -1,7 +1,7 @@
 import { db } from './db'
 import { ensureSettings, syncOrderBoxes } from './actions'
 import { BOX_CATEGORY } from './defaults'
-import type { Customer, Order, OrderImage, Payment, StockItem, StockMove } from './types'
+import type { Customer, Order, OrderImage, Payment, Recipe, StockItem, StockMove } from './types'
 import { shiftDay, today, uid } from '../lib/format'
 import { calcTotal, productTypeOf } from '../lib/domain'
 
@@ -263,4 +263,48 @@ export async function loadDemoData() {
   })
   // Siparişlerin kutularını stoktan düş
   for (const o of orders) if (o.boxes?.length) await syncOrderBoxes(o.id)
+  await db.recipes.bulkAdd(demoRecipes(now))
+}
+
+/** Örnek tarifler (tarif defteri boş görünmesin diye) */
+function demoRecipes(now: number): Recipe[] {
+  const src = 'Örnek tarifler'
+  const r = (title: string, category: string, o: Partial<Recipe>): Recipe => ({
+    id: uid(), title, category, source: src, ingredients: '', steps: '', createdAt: now, updatedAt: now, ...o,
+  })
+  const sponge = r('Vanilyalı pandispanya', 'Kekler & pandispanyalar', {
+    order: 1,
+    yield: '1 adet 20 cm kalıp',
+    bake: '170°C · 30–35 dk',
+    ingredients: '4 adet yumurta\n120 g toz şeker\n120 g un\n1 paket vanilin\n1 tutam tuz',
+    steps:
+      'Yumurta ve şekeri açık renk alıp hacmi iki katına çıkana kadar çırpın.\nUn, vanilin ve tuzu eleyerek ekleyin; spatula ile alttan üste katlayarak karıştırın.\nYağlı kağıt serilmiş kalıba döküp önceden ısıtılmış fırında pişirin.\nKalıpta 10 dk dinlendirip tel ızgarada soğutun.',
+    notes: 'İlk 20 dk fırın kapağını açmayın.',
+  })
+  const cream = r('Mascarponeli krema', 'Kremalar', {
+    order: 2,
+    yield: 'Bir 20 cm pastanın kat arası ve kaplaması',
+    ingredients: '250 g mascarpone\n200 ml sıvı krema (soğuk)\n60 g pudra şekeri\n1 çay kaşığı vanilya özütü',
+    steps: 'Soğuk kremayı yumuşak tepe verene kadar çırpın.\nMascarpone, pudra şekeri ve vanilyayı ekleyip kısa süre çırpın.\nKullanana kadar buzdolabında bekletin.',
+  })
+  const filling = r('Frambuazlı dolgu', 'Dolgular & krokanlar', {
+    order: 3,
+    ingredients: '300 g frambuaz\n80 g toz şeker\n1 yemek kaşığı limon suyu\n15 g mısır nişastası\n30 ml su',
+    steps: 'Frambuaz, şeker ve limon suyunu orta ateşte kaynatın.\nNişastayı suyla açıp ekleyin; koyulaşana kadar karıştırarak pişirin.\nStreç filmle kapatıp soğutun.',
+  })
+  const ganache = r('Çikolatalı ganaj', 'Soslar & ganajlar', {
+    order: 4,
+    ingredients: '200 g bitter çikolata\n200 ml sıvı krema\n20 g tereyağı',
+    steps:
+      'Kremayı kaynama noktasına kadar ısıtın.\nDoğranmış çikolatanın üzerine döküp 1 dk bekleyin.\nOrtadan dışa doğru karıştırarak pürüzsüz hâle getirin, tereyağını ekleyin.\nKıvam alana kadar dinlendirin.',
+  })
+  const cake = r('Frambuazlı çikolatalı pasta', 'Pasta kurguları', {
+    order: 5,
+    yield: '20 cm · 10–12 kişilik',
+    parts: [sponge.id, cream.id, filling.id, ganache.id],
+    steps:
+      'Pandispanyayı 3 kata bölün.\nKatların arasına mascarponeli krema ve frambuazlı dolgu sürün.\nPastayı ince bir kat krema ile kaplayıp buzdolabında 1 saat dinlendirin.\nÜzerine ganaj dökerek kaplayın.',
+    favorite: 1,
+  })
+  return [sponge, cream, filling, ganache, cake]
 }

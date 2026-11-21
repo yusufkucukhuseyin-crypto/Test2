@@ -5,6 +5,7 @@ import type {
   Order,
   OrderImage,
   Payment,
+  Recipe,
   Settings,
   StockItem,
   StockMove,
@@ -20,6 +21,7 @@ export class AppDB extends Dexie {
   stockItems!: EntityTable<StockItem, 'id'>
   stockMoves!: EntityTable<StockMove, 'id'>
   settings!: EntityTable<Settings, 'id'>
+  recipes!: EntityTable<Recipe, 'id'>
   /** Buluta gönderilmeyi bekleyen değişiklikler (kayıt başına bir satır) */
   outbox!: EntityTable<OutboxEntry, 'key'>
   /** Eşitleme durumu (son çekilen zaman, yüklenen fotoğraflar…) */
@@ -60,12 +62,19 @@ export class AppDB extends Dexie {
       .upgrade((tx) => tx.table('orders').toCollection().modify((o: Order) => normalizeOrder(o)))
     // Sürüm 4: bulut eşitleme için gönderim kuyruğu ve eşitleme bilgileri
     this.version(4).stores({ outbox: 'key, at', syncmeta: 'key' })
+    // Sürüm 5: tarif defteri (tarif görselleri images tablosunda recipeId ile)
+    this.version(5).stores({
+      recipes: 'id, category, source, updatedAt',
+      images: 'id, orderId, recipeId, kind, inCatalog, createdAt',
+    })
     this.use(outboxMiddleware)
   }
 }
 
 /** Buluta eşitlenen tablolar */
-export const SYNC_TABLES = ['customers', 'orders', 'payments', 'images', 'stockItems', 'stockMoves', 'settings'] as const
+export const SYNC_TABLES = ['customers', 'orders', 'payments', 'images', 'stockItems', 'stockMoves', 'settings', 'recipes'] as const
+/** Bulut eşitlemenin ilk sürümündeki tablolar (sonradan eklenenler bir kez baştan çekilir) */
+export const FIRST_SYNC_TABLES: readonly string[] = ['customers', 'orders', 'payments', 'images', 'stockItems', 'stockMoves', 'settings']
 export type SyncTable = (typeof SYNC_TABLES)[number]
 const SYNCED = new Set<string>(SYNC_TABLES)
 
@@ -154,4 +163,5 @@ export const ALL_TABLES = [
   'stockItems',
   'stockMoves',
   'settings',
+  'recipes',
 ] as const

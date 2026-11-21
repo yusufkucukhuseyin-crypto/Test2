@@ -17,11 +17,27 @@ olmadan da çalışır.
 | **Özel günler** | Menüdeki ayrı sayfada müşterilerin yaklaşan doğum günü, yıl dönümü gibi kutlamaları (7 gün / 30 gün / 3 ay / 1 yıl); kimin, hangi kutlama, kaç gün kaldı, sipariş alındı mı. 7 gün içindekilerin sayısı menüde görünür |
 | **Takvim** | Aylık görünüm; her gün teslim edilecek sipariş sayısına göre renklenir: **Uygun** (0), **Yoğun** (1), **Dolu** (2), **Kapasite aşıldı** (3+). Güne özel kapasite, not ve günü kapatma |
 | **Katalog** | Bitmiş ürün fotoğrafları; ürün türüne göre filtre; **“Bu modelden sipariş”** |
+| **Tarifler** | Tarif defteri: kategorilere göre katalog, kaynak (kurs/kitap/defter) filtresi, arama (malzemeyle de), favoriler; malzemeleri **×½…×3** ya da **kalıba göre** (ör. 20 → 24 cm) ölçekleme; adımları işaretleme, mutfak modu (ekran kapanmaz); tarif sayfası fotoğrafları (yakınlaştırılabilir); pasta kurgusu (kek + krema + dolgu tariflerini bağlama); **tarif paketi (.json)** yükleme |
 | **Stok** | **Kutu stoğu** (Küçük / Orta / Büyük / Cupcake): siparişte seçilen kutu düşer, iptalde geri döner, en az seviyenin altına inince menüde Stok’un yanında uyarı sayısı. Malzeme miktarı ve birim maliyeti, alışta ağırlıklı ortalama maliyet, kullanım, sayım, minimum seviye uyarısı. Siparişe malzeme yazınca **maliyet ve brüt kâr** |
 | **Raporlar** | **Tümü / Ücretli / Ücretsiz** süzgeci ve ücretsiz verilenlerin değeri; aylık ciro, tahsilat, ortalama sipariş, son 12 ay grafiği, ürün ve kutlama türü dağılımı, en çok sipariş veren müşteriler |
 | **Ayarlar** | **Bulut eşitleme** (giriş / çıkış, durum), işletme adı, karşılama adı, **logo** (tema rengi logodan otomatik alınır) ve renk teması, günlük kapasite, kapalı günler, seçenek listeleri, yedek alma / geri yükleme |
 
 Sol menü tablet ve bilgisayarda **küçültülebilir** (yalnızca simgeler) ya da **gizlenebilir**.
+
+## Tarif paketleri
+
+Tarifler kişiseldir; bu depo herkese açık olduğu için tarifler **koda eklenmez**. Kâğıt/kitapçık tarifleri
+`luma-tarifler` biçiminde bir `.json` paketine çevrilir ve uygulamada **Tarifler → Tarif paketi yükle** ile eklenir.
+Paketteki her tarifin kalıcı bir anahtarı vardır: aynı paket ikinci kez (ya da başka cihazda) yüklense de tarifler
+çoğalmaz; isteğe bağlı olarak paketteki hâliyle güncellenir. Yüklenen tarifler bulut eşitlemesiyle tüm cihazlara gider.
+
+```json
+{ "format": "luma-tarifler", "version": 1, "name": "Kurs adı",
+  "recipes": [{ "key": "kurs-pandispanya", "title": "Kakaolu pandispanya", "category": "Kekler & pandispanyalar",
+    "yield": "2 adet 20 cm kalıp", "bake": "170°C · 35–50 dk",
+    "ingredients": "420 g toz şeker\n375 g un", "steps": "Yumurta ve şekeri çırpın.", "notes": "…",
+    "parts": [], "images": [{ "key": "kurs-sayfa1", "data": "data:image/jpeg;base64,…", "kind": "referans" }] }] }
+```
 
 ## Günlük kapasite
 

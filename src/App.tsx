@@ -15,6 +15,9 @@ import SpecialDays from './pages/SpecialDays'
 import PrintOrder from './pages/PrintOrder'
 import PrintOrders from './pages/PrintOrders'
 import Catalog from './pages/Catalog'
+import Recipes from './pages/Recipes'
+import RecipeDetail from './pages/RecipeDetail'
+import RecipeForm from './pages/RecipeForm'
 import Stock from './pages/Stock'
 import Reports from './pages/Reports'
 import SettingsPage from './pages/Settings'
@@ -26,6 +29,11 @@ const Router = import.meta.env.VITE_EMBED ? MemoryRouter : HashRouter
 function OrderFormPage() {
   const loc = useLocation()
   return <OrderForm key={loc.pathname + loc.search} />
+}
+
+function RecipeFormPage() {
+  const loc = useLocation()
+  return <RecipeForm key={loc.pathname} />
 }
 
 export default function App() {
@@ -49,6 +57,10 @@ export default function App() {
             <Route path="fiyat-listesi" element={<PriceList />} />
             <Route path="ozel-gunler" element={<SpecialDays />} />
             <Route path="katalog" element={<Catalog />} />
+            <Route path="tarifler" element={<Recipes />} />
+            <Route path="tarifler/yeni" element={<RecipeFormPage />} />
+            <Route path="tarifler/:id" element={<RecipeDetail />} />
+            <Route path="tarifler/:id/duzenle" element={<RecipeFormPage />} />
             <Route path="stok" element={<Stock />} />
             <Route path="raporlar" element={<Reports />} />
             <Route path="ayarlar" element={<SettingsPage />} />

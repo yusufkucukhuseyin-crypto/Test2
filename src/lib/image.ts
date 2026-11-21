@@ -36,8 +36,9 @@ async function loadBitmap(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
   }
 }
 
-export async function processImage(file: Blob): Promise<{ blob: Blob; thumb: Blob }> {
-  const [blob, thumb] = await Promise.all([resize(file, 1600, 0.82), resize(file, 420, 0.75)])
+/** maxSide: tarif sayfası gibi yazı okunacak görsellerde daha büyük */
+export async function processImage(file: Blob, maxSide = 1600): Promise<{ blob: Blob; thumb: Blob }> {
+  const [blob, thumb] = await Promise.all([resize(file, maxSide, 0.82), resize(file, 420, 0.75)])
   return { blob, thumb }
 }
 

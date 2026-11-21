@@ -5,7 +5,7 @@
 
 export type RecipeLine =
   | { kind: 'head'; text: string }
-  | { kind: 'item'; text: string; qty?: Qty }
+  | { kind: 'item'; text: string; qtys: Qty[] }
 
 /** Satırdaki miktarın yeri ve değeri */
 export interface Qty {
@@ -43,26 +43,48 @@ function toNumber(s: string): number {
   return Number(t.replace(',', '.'))
 }
 
-/** Bir malzeme satırındaki miktarı bulur */
-export function findQty(line: string): Qty | undefined {
-  // m[1]: miktardan önceki kısım, m[2]/m[3]: miktar (aralık), m[4]: birim
-  const build = (m: RegExpMatchArray, offset: number): Qty => {
-    const start = offset + m[1].length
-    let span = m[0].slice(m[1].length)
-    if (m[4]) span = span.slice(0, span.lastIndexOf(m[4]))
-    span = span.trimEnd()
-    return { start, end: start + span.length, a: toNumber(m[2]), b: m[3] ? toNumber(m[3]) : undefined, unit: m[4]?.replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR') }
-  }
-  let m = line.match(LEADING)
-  if (m) return build(m, 0)
-  m = line.match(WITH_UNIT)
-  if (m && m.index !== undefined) return build(m, m.index)
-  m = line.match(AFTER_COLON)
-  if (m && m.index !== undefined) return build(m, m.index)
-  return undefined
+const WITH_UNIT_ALL = new RegExp(WITH_UNIT.source, 'gi')
+/** "1 tam yumurta + 1 yumurta sarısı" gibi artıdan sonra gelen sayı */
+const PLUS_ALL = new RegExp(String.raw`(\+\s*)(${NUM})()(?=\s+\p{L})`, 'gu')
+
+// m[1]: miktardan önceki kısım, m[2]/m[3]: miktar (aralık), m[4]: birim
+function build(m: RegExpMatchArray, offset: number): Qty {
+  const start = offset + m[1].length
+  let span = m[0].slice(m[1].length)
+  if (m[4]) span = span.slice(0, span.lastIndexOf(m[4]))
+  span = span.trimEnd()
+  return { start, end: start + span.length, a: toNumber(m[2]), b: m[3] ? toNumber(m[3]) : undefined, unit: m[4]?.replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR') }
 }
 
-const isHead = (t: string) => /:\s*$/.test(t) && t.length <= 60 && !findQty(t.replace(/:\s*$/, ''))?.unit
+/** Bir malzeme satırındaki ilk miktarı bulur */
+export function findQty(line: string): Qty | undefined {
+  return findQtys(line)[0]
+}
+
+/**
+ * Satırdaki tüm ölçeklenebilir miktarlar: baştaki sayı, birimli her miktar ("kışın 70 g / yazın 100 g"),
+ * artıdan sonraki sayı; hiçbiri yoksa "Yumurta: 4" gibi sondaki sayı.
+ */
+export function findQtys(line: string): Qty[] {
+  const found: Qty[] = []
+  const lead = line.match(LEADING)
+  if (lead) found.push(build(lead, 0))
+  for (const m of [...line.matchAll(WITH_UNIT_ALL), ...line.matchAll(PLUS_ALL)]) found.push(build(m, m.index ?? 0))
+  if (!found.length) {
+    const m = line.match(AFTER_COLON)
+    if (m && m.index !== undefined) found.push(build(m, m.index))
+  }
+  // Sırala, çakışanları ve geçersizleri at
+  const out: Qty[] = []
+  for (const q of found.sort((x, y) => x.start - y.start)) {
+    if (!Number.isFinite(q.a) || q.a <= 0) continue
+    if (out.length && q.start < out[out.length - 1].end) continue
+    out.push(q)
+  }
+  return out
+}
+
+const isHead = (t: string) => /:\s*$/.test(t) && t.length <= 70
 
 /** Malzeme metnini satırlara ayırır */
 export function parseIngredients(text: string): RecipeLine[] {
@@ -74,8 +96,7 @@ export function parseIngredients(text: string): RecipeLine[] {
     else if (isHead(t)) out.push({ kind: 'head', text: t.replace(/:\s*$/, '') })
     else {
       const text = t.replace(/^[-•*·]\s*/, '')
-      const q = findQty(text)
-      out.push({ kind: 'item', text, qty: q && Number.isFinite(q.a) && q.a > 0 ? q : undefined })
+      out.push({ kind: 'item', text, qtys: findQtys(text) })
     }
   }
   return out
@@ -89,7 +110,7 @@ export function parseSteps(text: string): RecipeLine[] {
     if (!t) continue
     if (t.startsWith('#')) out.push({ kind: 'head', text: t.replace(/^#+\s*/, '').replace(/:\s*$/, '') })
     else if (/:\s*$/.test(t) && t.length <= 50) out.push({ kind: 'head', text: t.replace(/:\s*$/, '') })
-    else out.push({ kind: 'item', text: t.replace(/^(\d+\s*[.)-]\s+|[-•*·]\s*)/, '') })
+    else out.push({ kind: 'item', text: t.replace(/^(\d+\s*[.)-]\s+|[-•*·]\s*)/, ''), qtys: [] })
   }
   return out
 }
@@ -122,13 +143,19 @@ export function fmtQty(n: number, unit?: string): string {
   return `${whole || ''}${best[1]}`
 }
 
-/** Satırı ölçekler: miktar kısmı ayrı döner ki vurgulanabilsin */
-export function scaleLine(line: { text: string; qty?: Qty }, factor: number): { before: string; qty?: string; after: string } {
-  const q = line.qty
-  if (!q) return { before: line.text, after: '' }
-  const orig = line.text.slice(q.start, q.end)
-  const qty = factor === 1 ? orig : q.b !== undefined ? `${fmtQty(q.a * factor, q.unit)}–${fmtQty(q.b * factor, q.unit)}` : fmtQty(q.a * factor, q.unit)
-  return { before: line.text.slice(0, q.start), qty, after: line.text.slice(q.end) }
+/** Satırı ölçekler: metin parçaları ve (vurgulanacak) miktarlar sırayla */
+export function scaleLine(line: { text: string; qtys: Qty[] }, factor: number): { text: string; qty?: boolean }[] {
+  const out: { text: string; qty?: boolean }[] = []
+  let at = 0
+  for (const q of line.qtys) {
+    if (q.start > at) out.push({ text: line.text.slice(at, q.start) })
+    const orig = line.text.slice(q.start, q.end)
+    const val = factor === 1 ? orig : q.b !== undefined ? `${fmtQty(q.a * factor, q.unit)}–${fmtQty(q.b * factor, q.unit)}` : fmtQty(q.a * factor, q.unit)
+    out.push({ text: val, qty: true })
+    at = q.end
+  }
+  if (at < line.text.length) out.push({ text: line.text.slice(at) })
+  return out
 }
 
 /** Verim metnindeki kalıp çapı ("2 adet 20 cm kalıp" -> 20) */

@@ -5,7 +5,7 @@ import { Check, ChefHat, CookingPot, Flame, Images, Layers, Lightbulb, Pencil, R
 import { db } from '../db/db'
 import type { OrderImage, Recipe } from '../db/types'
 import { pickCover } from '../db/recipes'
-import { fmtFactor, moldFactor, moldFromYield, parseIngredients, parseSteps, scaleLine } from '../lib/recipe'
+import { fmtFactor, moldFactor, moldFromYield, parseIngredients, parseSteps, scaleLine, type Qty } from '../lib/recipe'
 import { useBlobUrl } from '../lib/hooks'
 import { PageViewer, RecipeCard } from '../components/recipe'
 import { Card, CardHeader, EmptyState, IconButton, LinkButton, NumberInput, PageHeader, Toggle, cx } from '../components/ui'
@@ -27,7 +27,9 @@ export default function RecipeDetail() {
   }, [id])
 
   const [factor, setFactor] = useState(1)
-  const [moldMode, setMoldMode] = useState(false)
+  /** carpan: hazır çarpanlar, kalip: kalıp çevirici, ozel: elle yazılan çarpan */
+  const [mode, setMode] = useState<'carpan' | 'kalip' | 'ozel'>('carpan')
+  const [custom, setCustom] = useState<number | undefined>()
   const [from, setFrom] = useState<number | undefined>()
   const [to, setTo] = useState<number | undefined>()
   const [doneIng, setDoneIng] = useState<Set<number>>(new Set())
@@ -39,7 +41,8 @@ export default function RecipeDetail() {
   // Tarif değişince ölçek ve işaretler sıfırlansın
   useEffect(() => {
     setFactor(1)
-    setMoldMode(false)
+    setMode('carpan')
+    setCustom(undefined)
     const m = moldFromYield(recipe?.yield)
     setFrom(m)
     setTo(m)
@@ -61,8 +64,9 @@ export default function RecipeDetail() {
   }
   const images = data.images
   const cover = pickCover(recipe, images)
-  const eff = moldMode ? moldFactor(from ?? 0, to ?? 0) : factor
-  const scalable = ingredients.some((l) => l.kind === 'item' && l.qty)
+  const eff = mode === 'kalip' ? moldFactor(from ?? 0, to ?? 0) : mode === 'ozel' ? (custom && custom > 0 ? custom : 1) : factor
+  const scalable = ingredients.some((l) => l.kind === 'item' && l.qtys.length > 0)
+  const pill = (on: boolean) => cx('inline-flex h-8 min-w-11 items-center justify-center gap-1 rounded-lg border px-2 text-sm font-medium', on ? 'border-accent bg-accent text-white' : 'border-line bg-white text-ink hover:bg-stone-50')
   const toggle = (set: Set<number>, i: number) => {
     const n = new Set(set)
     if (n.has(i)) n.delete(i)
@@ -135,32 +139,31 @@ export default function RecipeDetail() {
                       <button
                         type="button"
                         key={p}
-                        aria-pressed={!moldMode && factor === p}
+                        aria-pressed={mode === 'carpan' && factor === p}
                         onClick={() => {
-                          setMoldMode(false)
+                          setMode('carpan')
                           setFactor(p)
                         }}
-                        className={cx(
-                          'h-8 min-w-11 rounded-lg border px-2 text-sm font-medium',
-                          !moldMode && factor === p ? 'border-accent bg-accent text-white' : 'border-line bg-white text-ink hover:bg-stone-50',
-                        )}
+                        className={pill(mode === 'carpan' && factor === p)}
                       >
                         {p === 1 ? 'Tarif' : fmtFactor(p)}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      aria-pressed={moldMode}
-                      onClick={() => setMoldMode((m) => !m)}
-                      className={cx(
-                        'inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-sm font-medium',
-                        moldMode ? 'border-accent bg-accent text-white' : 'border-line bg-white text-ink hover:bg-stone-50',
-                      )}
-                    >
+                    <button type="button" aria-pressed={mode === 'ozel'} onClick={() => setMode(mode === 'ozel' ? 'carpan' : 'ozel')} className={pill(mode === 'ozel')}>
+                      ×…
+                    </button>
+                    <button type="button" aria-pressed={mode === 'kalip'} onClick={() => setMode(mode === 'kalip' ? 'carpan' : 'kalip')} className={pill(mode === 'kalip')}>
                       <Ruler size={14} /> Kalıp
                     </button>
                   </div>
-                  {moldMode && (
+                  {mode === 'ozel' && (
+                    <label className="mt-2 flex items-center gap-2 rounded-xl bg-stone-50 p-3 text-sm" data-testid="custom-factor">
+                      <span className="text-muted">Çarpan</span>
+                      <NumberInput value={custom} onChange={setCustom} className="h-9 w-24" aria-label="Çarpan" placeholder="ör. 0,6" autoFocus />
+                      <span className="text-xs text-muted">Tarifin kaç katı (0,6 · 1,25 · 5…)</span>
+                    </label>
+                  )}
+                  {mode === 'kalip' && (
                     <div className="mt-2 rounded-xl bg-stone-50 p-3 text-sm" data-testid="mold">
                       <div className="flex items-center gap-2">
                         <label className="min-w-0 flex-1">
@@ -291,14 +294,18 @@ export default function RecipeDetail() {
   )
 }
 
-function Scaled({ line, factor }: { line: { text: string; qty?: import('../lib/recipe').Qty }; factor: number }) {
-  const s = scaleLine(line, factor)
-  if (s.qty === undefined) return <>{s.before}</>
+function Scaled({ line, factor }: { line: { text: string; qtys: Qty[] }; factor: number }) {
   return (
     <>
-      {s.before}
-      <b className={cx('font-semibold', factor !== 1 ? 'text-accent-ink' : 'text-ink')}>{s.qty}</b>
-      {s.after}
+      {scaleLine(line, factor).map((part, k) =>
+        part.qty ? (
+          <b key={k} className={cx('font-semibold', factor !== 1 ? 'text-accent-ink' : 'text-ink')}>
+            {part.text}
+          </b>
+        ) : (
+          <span key={k}>{part.text}</span>
+        ),
+      )}
     </>
   )
 }

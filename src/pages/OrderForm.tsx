@@ -3,8 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Check, ImagePlus, Plus, Trash2, X } from 'lucide-react'
 import { db } from '../db/db'
-import { addImages, createOrder, updateOrder, type OrderInput } from '../db/actions'
-import type { ImageKind, OrderBox, OrderImage, OrderStatus, PriceExtra } from '../db/types'
+import { addImages, addPayment, createOrder, deletePayment, updateOrder, type OrderInput } from '../db/actions'
+import type { ImageKind, OrderBox, OrderImage, OrderStatus, Payment, PriceExtra } from '../db/types'
 import { BOX_CATEGORY } from '../db/defaults'
 import { STATUS, calcTotal, extrasSum, orderBase, orderTotal, productTypeOf } from '../lib/domain'
 import { money, num, parseDay, today, uid } from '../lib/format'
@@ -71,6 +71,13 @@ interface PendingImage {
   kind: ImageKind
 }
 
+type PayKind = 'kapora' | 'odeme'
+interface PaySlot {
+  amount?: number
+  method: string
+}
+const PAY_KINDS: PayKind[] = ['kapora', 'odeme']
+
 export default function OrderForm() {
   const { id } = useParams()
   const [params] = useSearchParams()
@@ -91,10 +98,10 @@ export default function OrderForm() {
   // Düzenlemede siparişin şu anda stoktan düşülmüş kutuları (kalan stok hesabı için)
   const [origBoxes, setOrigBoxes] = useState<OrderBox[]>([])
   const boxItems = useLiveQuery(() => db.stockItems.where('category').equals(BOX_CATEGORY).sortBy('createdAt'), [])
-  const [deposit, setDeposit] = useState<{ amount?: number; method: string; date: string }>({
-    method: '',
-    date: today(),
-  })
+  // Alınan kapora ve ücret: düzenlemede siparişin kayıtlı ödemelerinden doldurulur
+  const [pay, setPay] = useState<Record<PayKind, PaySlot>>({ kapora: { method: '' }, odeme: { method: '' } })
+  /** Formu açarken siparişin ödeme kayıtları (düzenlemede) */
+  const [origPayments, setOrigPayments] = useState<Payment[]>([])
   const [pending, setPending] = useState<PendingImage[]>([])
   // Düzenlemede siparişin mevcut görselleri: kaldırılanlar ve türü değişenler kayıtta uygulanır
   const existingImages = useLiveQuery(
@@ -116,12 +123,23 @@ export default function OrderForm() {
   useEffect(() => {
     const src = id ?? params.get('kaynak')
     if (!src) return
-    db.orders.get(src).then((o) => {
+    db.orders.get(src).then(async (o) => {
       if (!o) return
       const { id: _i, no: _n, createdAt: _c, updatedAt: _u, ...rest } = o
       if (isEdit) {
         setForm({ ...rest, basePrice: orderBase(o), boxes: o.boxes ?? [] })
         setOrigBoxes(o.status !== 'iptal' ? (o.boxes ?? []) : [])
+        const ps = await db.payments.where('orderId').equals(o.id).toArray()
+        setOrigPayments(ps)
+        setPay((cur) => {
+          const next = { ...cur }
+          for (const k of PAY_KINDS) {
+            const recs = ps.filter((p) => p.kind === k)
+            // Tek kayıt varsa alan onun tutarıyla dolu gelir ve değiştirilebilir
+            if (recs.length === 1) next[k] = { amount: recs[0].amount, method: recs[0].method }
+          }
+          return next
+        })
       }
       else
         setForm({
@@ -157,7 +175,8 @@ export default function OrderForm() {
       const first = settings.productTypes[0]
       setForm((f) => ({ ...f, productType: first.key, unitPrice: first.unitPrice, tiers: first.hasTiers ? f.tiers || 1 : undefined }))
     } else if (form.unitPrice === undefined && !isEdit) set('unitPrice', productTypeOf(settings, form.productType).unitPrice)
-    if (!deposit.method) setDeposit((d) => ({ ...d, method: settings.options.paymentMethods[0] ?? 'Nakit' }))
+    const defMethod = settings.options.paymentMethods[0] ?? 'Nakit'
+    setPay((cur) => ({ kapora: { ...cur.kapora, method: cur.kapora.method || defMethod }, odeme: { ...cur.odeme, method: cur.odeme.method || defMethod } }))
   }, [settings, loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Müşteri adresini adrese teslimde öner
@@ -224,6 +243,7 @@ export default function OrderForm() {
       }
       if (isEdit && id) {
         await updateOrder(id, input)
+        if (!form.free) await savePayments(id)
         // Görseller: kaldırılanlar, türü değişenler, yeni eklenenler
         if (removedImages.length) await db.images.bulkDelete(removedImages)
         for (const [imgId, kind] of Object.entries(kindChanges)) {
@@ -237,10 +257,13 @@ export default function OrderForm() {
         nav(`/siparisler/${id}`, { replace: true })
       } else {
         const newId = await createOrder(input, {
-          deposit: deposit.amount && !form.free ? { amount: deposit.amount, method: deposit.method, date: deposit.date } : undefined,
+          deposit: pay.kapora.amount && !form.free ? { amount: pay.kapora.amount, method: pay.kapora.method, date: today() } : undefined,
           images: pending.map((p) => ({ file: p.file, kind: p.kind })),
           copyImageIds: copyImageId ? [copyImageId] : undefined,
         })
+        if (pay.odeme.amount && !form.free) {
+          await addPayment({ orderId: newId, kind: 'odeme', amount: pay.odeme.amount, method: pay.odeme.method, date: today() })
+        }
         if (addSpecial && occasionIsSpecial) {
           const c = await db.customers.get(form.customerId)
           const d = parseDay(specialDate || form.deliveryDate)
@@ -270,7 +293,29 @@ export default function OrderForm() {
     }
   }
 
-  const balance = total - (deposit.amount || 0)
+  /**
+   * Formdaki kapora / ücret tutarlarını ödeme kayıtlarına yazar: kayıt yoksa ekler, tek kayıt varsa
+   * günceller (boşaltılırsa siler). Birden çok kaydı olan tür formda değiştirilmez (Ödemeler sekmesinden).
+   */
+  const savePayments = async (orderId: string) => {
+    const current = await db.payments.where('orderId').equals(orderId).toArray()
+    for (const k of PAY_KINDS) {
+      if (locked(k)) continue
+      const recs = current.filter((p) => p.kind === k)
+      if (recs.length > 1) continue
+      const amt = pay[k].amount || 0
+      const rec = recs[0]
+      if (!rec && amt > 0) await addPayment({ orderId, kind: k, amount: amt, method: pay[k].method, date: today() })
+      else if (rec && amt <= 0) await deletePayment(rec.id)
+      else if (rec && (rec.amount !== amt || rec.method !== pay[k].method)) await db.payments.update(rec.id, { amount: amt, method: pay[k].method })
+    }
+  }
+  /** Bu türde birden çok ödeme kaydı var: formda yalnızca toplamı gösterilir */
+  const locked = (k: PayKind) => origPayments.filter((p) => p.kind === k).length > 1
+  const kindTotal = (k: PayKind) => (locked(k) ? origPayments.filter((p) => p.kind === k).reduce((t, p) => t + p.amount, 0) : pay[k].amount || 0)
+  const refunds = origPayments.filter((p) => p.kind === 'iade').reduce((t, p) => t + p.amount, 0)
+  const received = kindTotal('kapora') + kindTotal('odeme') - refunds
+  const balance = total - received
   const boxQty = (itemId: string) => form.boxes?.find((b) => b.itemId === itemId)?.qty ?? 0
   const setBoxQty = (itemId: string, qty: number) =>
     set('boxes', [...(form.boxes ?? []).filter((b) => b.itemId !== itemId), ...(qty > 0 ? [{ itemId, qty }] : [])])
@@ -626,22 +671,68 @@ export default function OrderForm() {
               </>
             )}
 
-            {!isEdit && !form.free && (
-              <div className="mt-4 border-t border-line pt-4">
-                <div className="mb-2 text-[13px] font-medium text-muted">Alınan kapora</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <NumberInput integer value={deposit.amount} onChange={(v) => setDeposit((d) => ({ ...d, amount: v }))} placeholder="Tutar ₺" />
-                  <Select value={deposit.method} onChange={(e) => setDeposit((d) => ({ ...d, method: e.target.value }))}>
-                    {settings.options.paymentMethods.map((m) => (
-                      <option key={m}>{m}</option>
-                    ))}
-                  </Select>
-                </div>
-                {!!deposit.amount && (
-                  <div className="mt-2 text-sm">
-                    Kalan: <b className="tabular-nums">{money(balance)}</b>
+            {!form.free && (
+              <div className="mt-4 space-y-3 border-t border-line pt-4" data-testid="payments-edit">
+                {PAY_KINDS.map((k) => {
+                  const label = k === 'kapora' ? 'Alınan kapora' : 'Alınan ücret'
+                  if (locked(k)) {
+                    return (
+                      <div key={k}>
+                        <div className="mb-1 text-[13px] font-medium text-muted">{label}</div>
+                        <div className="rounded-xl bg-stone-50 px-3 py-2 text-sm">
+                          <b className="tabular-nums">{money(kindTotal(k))}</b> · {origPayments.filter((p) => p.kind === k).length} kayıt.{' '}
+                          <span className="text-muted">Birden çok kayıt olduğu için siparişin “Ödemeler” sekmesinden düzenlenir.</span>
+                        </div>
+                      </div>
+                    )
+                  }
+                  return (
+                    <div key={k}>
+                      <div className="mb-1 text-[13px] font-medium text-muted">
+                        {label}
+                        {k === 'odeme' && <span className="font-normal"> · teslimde ya da sonradan alınan</span>}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <NumberInput
+                          integer
+                          aria-label={label}
+                          value={pay[k].amount}
+                          onChange={(v) => setPay((p) => ({ ...p, [k]: { ...p[k], amount: v } }))}
+                          placeholder="₺"
+                        />
+                        <Select
+                          aria-label={`${label} yöntemi`}
+                          value={pay[k].method}
+                          onChange={(e) => setPay((p) => ({ ...p, [k]: { ...p[k], method: e.target.value } }))}
+                        >
+                          {[...new Set([...settings.options.paymentMethods, pay[k].method].filter(Boolean))].map((m) => (
+                            <option key={m}>{m}</option>
+                          ))}
+                        </Select>
+                      </div>
+                      {k === 'odeme' && balance > 0 && !pay.odeme.amount && (
+                        <button
+                          type="button"
+                          className="mt-1 text-xs font-medium text-accent-ink underline"
+                          onClick={() => setPay((p) => ({ ...p, odeme: { ...p.odeme, amount: balance } }))}
+                        >
+                          {received > 0 ? 'Kalanın tamamı alındı' : 'Tamamı alındı'} ({money(balance)})
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+                {(received > 0 || isEdit) && (
+                  <div className="space-y-1 rounded-xl bg-stone-50 p-3 text-sm" data-testid="balance-summary">
+                    <Row label="Alınan toplam" value={money(received)} />
+                    <Row
+                      label={<b className="text-ink">{balance < 0 ? 'Fazla alınan' : 'Kalan'}</b>}
+                      value={<b className={balance > 0 ? 'text-red-700' : 'text-emerald-700'}>{money(Math.abs(balance))}</b>}
+                    />
+                    {refunds > 0 && <div className="text-xs text-muted">İade: {money(refunds)} düşüldü.</div>}
                   </div>
                 )}
+                {isEdit && <div className="text-xs text-muted">Değişiklikler “Kaydet”e basınca siparişin ödemelerine işlenir; tarihleri Ödemeler sekmesinden görebilirsiniz.</div>}
               </div>
             )}
           </Section>

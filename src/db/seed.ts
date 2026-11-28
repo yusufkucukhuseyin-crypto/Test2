@@ -1,6 +1,6 @@
 import { db } from './db'
 import { ensureSettings, syncOrderBoxes } from './actions'
-import { BOX_CATEGORY } from './defaults'
+import { BOARD_CATEGORY, BOX_CATEGORY } from './defaults'
 import type { Customer, Order, OrderImage, Payment, Recipe, StockItem, StockMove } from './types'
 import { shiftDay, today, uid } from '../lib/format'
 import { calcTotal, productTypeOf } from '../lib/domain'
@@ -53,6 +53,9 @@ export async function loadDemoData() {
   // Kutu stoğu: Küçük / Orta / Büyük / Cupcake (Büyük kutu az — uyarı örneği)
   const boxItems = await db.stockItems.where('category').equals(BOX_CATEGORY).sortBy('createdAt')
   const boxStock = [12, 10, 4, 8]
+  // Altlık stoğu: Küçük / Orta / Büyük (Büyük altlık az — uyarı örneği)
+  const boardItems = await db.stockItems.where('category').equals(BOARD_CATEGORY).sortBy('createdAt')
+  const boardStock = [15, 9, 3]
   const now = Date.now()
 
   const mk = (c: Partial<Customer> & { name: string; phone: string }): Customer => ({
@@ -196,6 +199,8 @@ export async function loadDemoData() {
       deliveryFee,
       free: s.free,
       boxes: s.box && boxItems[s.box[0]] ? [{ itemId: boxItems[s.box[0]].id, qty: s.box[1] }] : [],
+      // Pastalarda kutu boyutuna uygun altlık (cupcake kutusunda altlık yok)
+      boards: s.box && s.box[0] < 3 && boardItems[s.box[0]] ? [{ itemId: boardItems[s.box[0]].id, qty: 1 }] : [],
       calculatedTotal: total,
       agreedPrice: agreed,
       status: s.status,
@@ -253,16 +258,16 @@ export async function loadDemoData() {
     await db.stockItems.bulkAdd(stock)
     await db.stockMoves.bulkAdd(moves)
     await db.settings.update('main', { nextOrderNo: no })
-    // Kutu stoklarına açılış girişi
-    for (const [i, b] of boxItems.entries()) {
-      const q = boxStock[i] ?? 0
+    // Kutu ve altlık stoklarına açılış girişi
+    const opening = [...boxItems.map((b, i) => ({ b, q: boxStock[i] ?? 0, cost: 25 })), ...boardItems.map((b, i) => ({ b, q: boardStock[i] ?? 0, cost: 15 }))]
+    for (const { b, q, cost } of opening) {
       if (!q) continue
-      await db.stockItems.update(b.id, { quantity: b.quantity + q, unitCost: b.unitCost || 25, updatedAt: now })
-      await db.stockMoves.add({ id: uid(), itemId: b.id, type: 'giris', quantity: q, unitCost: b.unitCost || 25, date: shiftDay(t, -20), note: 'Açılış stoğu', createdAt: now })
+      await db.stockItems.update(b.id, { quantity: b.quantity + q, unitCost: b.unitCost || cost, updatedAt: now })
+      await db.stockMoves.add({ id: uid(), itemId: b.id, type: 'giris', quantity: q, unitCost: b.unitCost || cost, date: shiftDay(t, -20), note: 'Açılış stoğu', createdAt: now })
     }
   })
-  // Siparişlerin kutularını stoktan düş
-  for (const o of orders) if (o.boxes?.length) await syncOrderBoxes(o.id)
+  // Siparişlerin kutu ve altlıklarını stoktan düş
+  for (const o of orders) if (o.boxes?.length || o.boards?.length) await syncOrderBoxes(o.id)
   await db.recipes.bulkAdd(demoRecipes(now))
 }
 

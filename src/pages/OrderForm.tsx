@@ -4,8 +4,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Check, ImagePlus, Plus, Trash2, X } from 'lucide-react'
 import { db } from '../db/db'
 import { addImages, addPayment, createOrder, deletePayment, updateOrder, type OrderInput } from '../db/actions'
-import type { ImageKind, OrderBox, OrderImage, OrderStatus, Payment, PriceExtra } from '../db/types'
-import { BOX_CATEGORY } from '../db/defaults'
+import type { ImageKind, OrderBox, OrderImage, OrderStatus, Payment, PriceExtra, StockItem } from '../db/types'
+import { BOARD_CATEGORY, BOX_CATEGORY } from '../db/defaults'
 import { STATUS, calcTotal, extrasSum, orderBase, orderTotal, productTypeOf } from '../lib/domain'
 import { money, num, parseDay, today, uid } from '../lib/format'
 import { useBlobUrl, useSettings } from '../lib/hooks'
@@ -58,6 +58,7 @@ function emptyForm(date?: string): Form {
     basePrice: undefined,
     free: false,
     boxes: [],
+    boards: [],
     calculatedTotal: 0,
     agreedPrice: 0,
     status: 'onaylandi',
@@ -96,8 +97,9 @@ export default function OrderForm() {
   // Anlaşılan tutar elle değiştirilene kadar fiyat listesinden (dilim fiyatı × kişi) gelir
   const [baseTouched, setBaseTouched] = useState(isEdit)
   // Düzenlemede siparişin şu anda stoktan düşülmüş kutuları (kalan stok hesabı için)
-  const [origBoxes, setOrigBoxes] = useState<OrderBox[]>([])
+  const [origPack, setOrigPack] = useState<OrderBox[]>([])
   const boxItems = useLiveQuery(() => db.stockItems.where('category').equals(BOX_CATEGORY).sortBy('createdAt'), [])
+  const boardItems = useLiveQuery(() => db.stockItems.where('category').equals(BOARD_CATEGORY).sortBy('createdAt'), [])
   // Alınan kapora ve ücret: düzenlemede siparişin kayıtlı ödemelerinden doldurulur
   const [pay, setPay] = useState<Record<PayKind, PaySlot>>({ kapora: { method: '' }, odeme: { method: '' } })
   /** Formu açarken siparişin ödeme kayıtları (düzenlemede) */
@@ -127,8 +129,8 @@ export default function OrderForm() {
       if (!o) return
       const { id: _i, no: _n, createdAt: _c, updatedAt: _u, ...rest } = o
       if (isEdit) {
-        setForm({ ...rest, basePrice: orderBase(o), boxes: o.boxes ?? [] })
-        setOrigBoxes(o.status !== 'iptal' ? (o.boxes ?? []) : [])
+        setForm({ ...rest, basePrice: orderBase(o), boxes: o.boxes ?? [], boards: o.boards ?? [] })
+        setOrigPack(o.status !== 'iptal' ? [...(o.boxes ?? []), ...(o.boards ?? [])] : [])
         const ps = await db.payments.where('orderId').equals(o.id).toArray()
         setOrigPayments(ps)
         setPay((cur) => {
@@ -235,6 +237,7 @@ export default function OrderForm() {
         free: Boolean(form.free),
         agreedPrice: total,
         boxes: (form.boxes ?? []).filter((b) => b.qty > 0),
+        boards: (form.boards ?? []).filter((b) => b.qty > 0),
         extras: form.extras.filter((e) => e.label || e.amount),
         tiers: pt.hasTiers ? form.tiers : undefined,
         deliveryAddress: form.deliveryMethod === 'adres' ? form.deliveryAddress : '',
@@ -316,9 +319,6 @@ export default function OrderForm() {
   const refunds = origPayments.filter((p) => p.kind === 'iade').reduce((t, p) => t + p.amount, 0)
   const received = kindTotal('kapora') + kindTotal('odeme') - refunds
   const balance = total - received
-  const boxQty = (itemId: string) => form.boxes?.find((b) => b.itemId === itemId)?.qty ?? 0
-  const setBoxQty = (itemId: string, qty: number) =>
-    set('boxes', [...(form.boxes ?? []).filter((b) => b.itemId !== itemId), ...(qty > 0 ? [{ itemId, qty }] : [])])
 
   return (
     <div className="pb-20 md:pb-0">
@@ -374,55 +374,24 @@ export default function OrderForm() {
             <Field label="Kutlama türü" className="mt-3" group>
               <ChipSelect options={settings.options.occasions} value={form.occasion} onChange={(v) => set('occasion', v)} />
             </Field>
-            <Field label="Kutu (seçilen kutu stoktan 1 adet düşülür)" className="mt-3" group>
-              <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-                {(boxItems ?? []).map((item) => {
-                  const qty = boxQty(item.id)
-                  const on = qty > 0
-                  const available = item.quantity + (origBoxes.find((b) => b.itemId === item.id)?.qty ?? 0)
-                  const left = available - qty
-                  const low = item.minQuantity !== undefined && item.minQuantity > 0 && left <= item.minQuantity
-                  return (
-                    <button
-                      type="button"
-                      key={item.id}
-                      data-box={item.name}
-                      aria-pressed={on}
-                      onClick={() => setBoxQty(item.id, on ? 0 : 1)}
-                      className={cx(
-                        'flex items-start gap-2 rounded-xl border px-3 py-2.5 text-left transition',
-                        on ? 'border-accent bg-accent-soft/60' : 'border-line bg-white hover:bg-stone-50',
-                      )}
-                    >
-                      <span
-                        className={cx(
-                          'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2',
-                          on ? 'border-accent bg-accent text-white' : 'border-stone-300 bg-white',
-                        )}
-                      >
-                        {on && <Check size={14} strokeWidth={3} />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] leading-tight">
-                          {item.name}
-                          {qty > 1 && <span className="text-muted"> ×{qty}</span>}
-                        </span>
-                        <span className={cx('block text-xs', left < 0 ? 'font-medium text-red-600' : low ? 'font-medium text-amber-700' : 'text-muted')}>
-                          Stok {num(available)}
-                          {on && ` → ${num(left)}`}
-                          {left < 0 ? ' · yetmiyor' : low ? ' · azaldı' : ''}
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-              {boxItems && boxItems.length === 0 && (
-                <p className="text-sm text-muted">
-                  Stok’ta “{BOX_CATEGORY}” kategorisinde kalem yok. <Link to="/stok" className="underline">Stok</Link> sayfasından kutu ekleyin.
-                </p>
-              )}
-            </Field>
+            <PackPicker
+              label="Kutu (seçilen kutu stoktan 1 adet düşülür)"
+              category={BOX_CATEGORY}
+              what="kutu"
+              items={boxItems}
+              selected={form.boxes ?? []}
+              orig={origPack}
+              onChange={(v) => set('boxes', v)}
+            />
+            <PackPicker
+              label="Altlık (seçilen altlık stoktan 1 adet düşülür)"
+              category={BOARD_CATEGORY}
+              what="altlık"
+              items={boardItems}
+              selected={form.boards ?? []}
+              orig={origPack}
+              onChange={(v) => set('boards', v)}
+            />
           </Section>
 
           <Section title="İçerik">
@@ -787,6 +756,83 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h2 className="mb-3 font-display text-lg text-ink">{title}</h2>
       {children}
     </Card>
+  )
+}
+
+/**
+ * Siparişte kullanılan ambalaj (kutu / altlık): stoktaki kalemler işaretlenerek seçilir, seçilen 1 adet stoktan düşer.
+ * Kalan stok ve minimum seviyenin altına inme burada gösterilir.
+ */
+function PackPicker({
+  label,
+  category,
+  what,
+  items,
+  selected,
+  orig,
+  onChange,
+}: {
+  label: string
+  category: string
+  what: string
+  items: StockItem[] | undefined
+  selected: OrderBox[]
+  /** Düzenlemede siparişin şu anda stoktan düşülmüş kalemleri (kalan stok hesabı için) */
+  orig: OrderBox[]
+  onChange: (v: OrderBox[]) => void
+}) {
+  const qtyOf = (id: string) => selected.find((b) => b.itemId === id)?.qty ?? 0
+  const setQty = (id: string, qty: number) => onChange([...selected.filter((b) => b.itemId !== id), ...(qty > 0 ? [{ itemId: id, qty }] : [])])
+  return (
+    <Field label={label} className="mt-3" group>
+      <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+        {(items ?? []).map((item) => {
+          const qty = qtyOf(item.id)
+          const on = qty > 0
+          const available = item.quantity + orig.filter((b) => b.itemId === item.id).reduce((t, b) => t + b.qty, 0)
+          const left = available - qty
+          const low = item.minQuantity !== undefined && item.minQuantity > 0 && left <= item.minQuantity
+          return (
+            <button
+              type="button"
+              key={item.id}
+              data-box={item.name}
+              aria-pressed={on}
+              onClick={() => setQty(item.id, on ? 0 : 1)}
+              className={cx(
+                'flex items-start gap-2 rounded-xl border px-3 py-2.5 text-left transition',
+                on ? 'border-accent bg-accent-soft/60' : 'border-line bg-white hover:bg-stone-50',
+              )}
+            >
+              <span
+                className={cx(
+                  'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2',
+                  on ? 'border-accent bg-accent text-white' : 'border-stone-300 bg-white',
+                )}
+              >
+                {on && <Check size={14} strokeWidth={3} />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] leading-tight">
+                  {item.name}
+                  {qty > 1 && <span className="text-muted"> ×{qty}</span>}
+                </span>
+                <span className={cx('block text-xs', left < 0 ? 'font-medium text-red-600' : low ? 'font-medium text-amber-700' : 'text-muted')}>
+                  Stok {num(available)}
+                  {on && ` → ${num(left)}`}
+                  {left < 0 ? ' · yetmiyor' : low ? ' · azaldı' : ''}
+                </span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      {items && items.length === 0 && (
+        <p className="text-sm text-muted">
+          Stok’ta “{category}” kategorisinde kalem yok. <Link to="/stok" className="underline">Stok</Link> sayfasından {what} ekleyin.
+        </p>
+      )}
+    </Field>
   )
 }
 

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AlertTriangle, ArrowLeft, FileDown, Printer } from 'lucide-react'
 import { db } from '../db/db'
-import type { Customer, Order, Settings } from '../db/types'
+import type { Customer, Order, OrderBox, Settings } from '../db/types'
 import { productTypeOf } from '../lib/domain'
 import { contactText, fmtDate } from '../lib/format'
 import { useSettings } from '../lib/hooks'
@@ -59,7 +59,7 @@ export default function PrintOrders() {
     const orders = (await db.orders.bulkGet(ids)).filter((o): o is Order => Boolean(o))
     orders.sort((a, b) => (a.deliveryDate + (a.deliveryTime ?? '99')).localeCompare(b.deliveryDate + (b.deliveryTime ?? '99')) || a.no - b.no)
     const customers = new Map((await db.customers.bulkGet([...new Set(orders.map((o) => o.customerId))])).filter(Boolean).map((c) => [c!.id, c!]))
-    const boxIds = [...new Set(orders.flatMap((o) => (o.boxes ?? []).map((b) => b.itemId)))]
+    const boxIds = [...new Set(orders.flatMap((o) => [...(o.boxes ?? []), ...(o.boards ?? [])].map((b) => b.itemId)))]
     const boxNames = new Map((await db.stockItems.bulkGet(boxIds)).filter(Boolean).map((b) => [b!.id, b!.name]))
     return { orders, customers, boxNames }
   }, [ids.join(',')])
@@ -192,7 +192,10 @@ function OrderCard({
 }) {
   const pt = productTypeOf(settings, order.productType)
   const unit = pt.unit === 'kişi' ? 'kişilik' : 'adet'
-  const boxes = (order.boxes ?? []).map((b) => `${boxNames.get(b.itemId) ?? 'Kutu'}${b.qty > 1 ? ` ×${b.qty}` : ''}`).join(', ')
+  const pack = (list: OrderBox[] | undefined, fallback: string) =>
+    (list ?? []).map((b) => `${boxNames.get(b.itemId) ?? fallback}${b.qty > 1 ? ` ×${b.qty}` : ''}`).join(', ')
+  const boxes = pack(order.boxes, 'Kutu')
+  const boards = pack(order.boards, 'Altlık')
   return (
     <div
       data-card={order.no}
@@ -230,6 +233,7 @@ function OrderCard({
         <Line k="Yazı" v={order.cakeText && `“${order.cakeText}”`} />
         <Line k="Kart" v={order.cardText && `“${order.cardText}”`} />
         <Line k="Kutu" v={boxes} />
+        <Line k="Altlık" v={boards} />
         <Line k="Tasarım" v={order.designNotes} />
         <Line k="Not" v={order.notes} />
       </dl>

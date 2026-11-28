@@ -1,10 +1,11 @@
 import { db } from './db'
 import {
+  BOARD_CATEGORY,
   BOX_CATEGORY,
   CAKE_TYPES,
   CREAM_TYPES,
-  DEFAULT_BOXES,
   DEFAULT_BOX_MIN,
+  PACKAGING,
   DEFAULT_DAILY_CAPACITY,
   FILLINGS,
   SETTINGS_REV,
@@ -25,13 +26,23 @@ import { processImage } from '../lib/image'
 
 /* ---------------- Ayarlar ---------------- */
 
-export async function ensureSettings(): Promise<Settings> {
+/**
+ * Ayarları yoksa oluşturur, eski sürümden geliyorsa günceller ve varsayılan ambalaj kalemlerini (kutu, altlık) ekler.
+ *
+ * quiet: buluta giriş yapılmış cihazda açılışta kullanılır. Güncellenen ayarlar yalnızca bu cihaza yazılır
+ * (buluttaki daha yeni ayarların üzerine eski hâliyle gönderilmesin) ve varsayılan kalemler eklenmez;
+ * ikisi de ilk eşitlemeden sonra (buluttaki güncel verilerle) yeniden yapılır.
+ */
+export async function ensureSettings(opts: { quiet?: boolean } = {}): Promise<Settings> {
+  const quiet = Boolean(opts.quiet)
+  const write = (s: Settings) =>
+    quiet ? db.transaction('rw', db.settings, db.syncmeta, () => db.settings.put(s)) : db.settings.put(s)
   const existing = await db.settings.get('main')
   const defaults = defaultSettings()
   if (!existing) {
-    await db.settings.put(defaults)
-    await ensureBoxItems()
-    return defaults
+    await write(defaults)
+    await ensurePackaging(quiet)
+    return (await db.settings.get('main'))!
   }
   // Yeni sürümlerde eklenen alanları tamamla
   const merged: Settings = {
@@ -86,31 +97,63 @@ export async function ensureSettings(): Promise<Settings> {
     if (!merged.options.stockCategories.includes(BOX_CATEGORY)) {
       merged.options = { ...merged.options, stockCategories: [BOX_CATEGORY, ...merged.options.stockCategories] }
     }
-    await ensureBoxItems()
+  }
+  // Sürüm 5: pasta altlığı stoğu (Küçük / Orta / Büyük) — siparişte seçilen altlık stoktan düşer
+  if (rev < 5) {
+    const cats = merged.options.stockCategories
+    if (!cats.includes(BOARD_CATEGORY)) {
+      const at = cats.indexOf(BOX_CATEGORY)
+      merged.options = {
+        ...merged.options,
+        stockCategories: at >= 0 ? [...cats.slice(0, at + 1), BOARD_CATEGORY, ...cats.slice(at + 1)] : [BOARD_CATEGORY, ...cats],
+      }
+    }
   }
   merged.rev = SETTINGS_REV
-  if (JSON.stringify(merged) !== JSON.stringify(existing)) await db.settings.put(merged)
-  return merged
+  if (JSON.stringify(merged) !== JSON.stringify(existing)) await write(merged)
+  await ensurePackaging(quiet)
+  return (await db.settings.get('main'))!
 }
 
-/** Kutu kategorisinde hiç kalem yoksa varsayılan kutuları (stok 0) oluşturur */
-async function ensureBoxItems() {
-  const has = await db.stockItems.where('category').equals(BOX_CATEGORY).count()
-  if (has) return
-  const now = Date.now()
-  await db.stockItems.bulkAdd(
-    DEFAULT_BOXES.map((name, i) => ({
-      id: uid(),
-      name,
-      category: BOX_CATEGORY,
-      unit: 'adet',
-      quantity: 0,
-      unitCost: 0,
-      minQuantity: DEFAULT_BOX_MIN,
-      createdAt: now + i,
-      updatedAt: now + i,
-    })),
-  )
+/**
+ * Ambalaj kategorilerinin (Kutu, Altlık) varsayılan kalemlerini bir kez oluşturur (stok 0).
+ * Kategoride zaten kalem varsa dokunmaz; oluşturulduğu ayarlara işlenir, kullanıcı silerse geri gelmez.
+ * Kalem kimlikleri sabittir; quiet ise yalnızca bu cihaza yazılır (buluttaki aynı kalemin stoğunu ezmesin,
+ * bulutta varsa eşitlemeyle onun hâli gelir).
+ */
+async function ensurePackaging(quiet = false) {
+  if (quiet) return db.transaction('rw', [db.settings, db.stockItems, db.syncmeta], () => seedPackaging())
+  return seedPackaging()
+}
+
+async function seedPackaging() {
+  const s = await db.settings.get('main')
+  if (!s) return
+  const done = new Set(s.packagingSeeded ?? [])
+  const before = done.size
+  for (const p of PACKAGING) {
+    if (done.has(p.category)) continue
+    const has = await db.stockItems.where('category').equals(p.category).count()
+    if (!has) {
+      const now = Date.now()
+      const rows: StockItem[] = p.items.map((it, i) => ({
+        id: it.id,
+        name: it.name,
+        category: p.category,
+        unit: 'adet',
+        quantity: 0,
+        unitCost: 0,
+        minQuantity: DEFAULT_BOX_MIN,
+        createdAt: now + i,
+        updatedAt: now + i,
+      }))
+      const present = new Set((await db.stockItems.bulkGet(rows.map((r) => r.id))).filter(Boolean).map((r) => r!.id))
+      const missing = rows.filter((r) => !present.has(r.id))
+      if (missing.length) await db.stockItems.bulkAdd(missing)
+    }
+    done.add(p.category)
+  }
+  if (done.size !== before) await db.settings.update('main', { packagingSeeded: [...done] })
 }
 
 export async function updateSettings(patch: Partial<Settings>) {
@@ -220,14 +263,19 @@ export async function updateOrder(id: string, input: OrderInput) {
 }
 
 /**
- * Siparişin kutu seçimini stoğa yansıtır: önceki otomatik kutu çıkışlarını geri alır, güncel seçimi düşer.
- * İptal edilen siparişin kutuları stoğa geri döner.
+ * Siparişin kutu ve altlık seçimini stoğa yansıtır: önceki otomatik çıkışları geri alır, güncel seçimi düşer.
+ * İptal edilen siparişin kutu ve altlıkları stoğa geri döner.
  */
 export async function syncOrderBoxes(orderId: string) {
   await db.transaction('rw', [db.orders, db.stockItems, db.stockMoves], async () => {
     const order = await db.orders.get(orderId)
     const old = (await db.stockMoves.where('orderId').equals(orderId).toArray()).filter((m) => m.auto === 'kutu')
-    const want = order && order.status !== 'iptal' ? (order.boxes ?? []).filter((b) => b.qty > 0) : []
+    // Kutular ve altlıklar birlikte (aynı kalem iki kez seçildiyse adetler toplanır)
+    const qtys = new Map<string, number>()
+    if (order && order.status !== 'iptal') {
+      for (const b of [...(order.boxes ?? []), ...(order.boards ?? [])]) if (b.qty > 0) qtys.set(b.itemId, (qtys.get(b.itemId) ?? 0) + b.qty)
+    }
+    const want = [...qtys].map(([itemId, qty]) => ({ itemId, qty }))
     // Değişiklik yoksa dokunma
     const same =
       old.length === want.length && want.every((b) => old.some((m) => m.itemId === b.itemId && m.quantity === b.qty))
@@ -250,7 +298,7 @@ export async function syncOrderBoxes(orderId: string) {
         unitCost: item.unitCost,
         date: oldDate.get(item.id) ?? today(),
         orderId,
-        note: `Sipariş #${order!.no} kutusu`,
+        note: `Sipariş #${order!.no} ${item.category === BOARD_CATEGORY ? 'altlığı' : 'kutusu'}`,
         auto: 'kutu',
         createdAt: Date.now(),
       })

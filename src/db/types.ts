@@ -85,6 +85,8 @@ export interface Order {
   free?: boolean
   /** Siparişte kullanılan kutular (stoktan düşülür) */
   boxes?: OrderBox[]
+  /** Siparişte kullanılan pasta altlıkları (stoktan düşülür) */
+  boards?: OrderBox[]
   /** Fiyat listesine göre değer (ürün + ekstralar + teslimat − indirim) */
   calculatedTotal: number
   /** Müşterinin ödeyeceği toplam: anlaşılan tutar + ekstralar + teslimat − indirim (ücretsizse 0) */
@@ -175,7 +177,7 @@ export interface StockMove {
   date: string
   orderId?: ID
   note?: string
-  /** Siparişin kutu seçiminden otomatik oluştu */
+  /** Siparişin kutu / altlık seçiminden otomatik oluştu */
   auto?: 'kutu'
   createdAt: number
 }
@@ -249,6 +251,8 @@ export interface Settings {
   logo?: string
   /** Son yedek alma zamanı (ms) */
   lastBackupAt?: number
+  /** Varsayılan kalemleri oluşturulmuş ambalaj kategorileri (Kutu, Altlık): silinenler yeniden oluşturulmaz */
+  packagingSeeded?: string[]
 }
 
 /** Tarif defteri kaydı */

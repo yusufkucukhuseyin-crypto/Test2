@@ -30,14 +30,16 @@ export default function PrintOrder() {
   const data = useLiveQuery(async () => {
     const order = await db.orders.get(id)
     if (!order) return { order: null }
-    const [customer, payments, images, boxItems] = await Promise.all([
+    const [customer, payments, images, boxItems, boardItems] = await Promise.all([
       db.customers.get(order.customerId),
       db.payments.where('orderId').equals(id).toArray(),
       db.images.where('orderId').equals(id).toArray(),
       db.stockItems.bulkGet((order.boxes ?? []).map((b) => b.itemId)),
+      db.stockItems.bulkGet((order.boards ?? []).map((b) => b.itemId)),
     ])
     const boxes = (order.boxes ?? []).map((b, i) => `${boxItems[i]?.name ?? 'Kutu'} × ${b.qty}`).join(', ')
-    return { order, customer, payments, images, boxes }
+    const boards = (order.boards ?? []).map((b, i) => `${boardItems[i]?.name ?? 'Altlık'} × ${b.qty}`).join(', ')
+    return { order, customer, payments, images, boxes, boards }
   }, [id])
 
   // Görseller dosyaya da gömülebilsin diye data URL olarak (en fazla 3; önce onaylanan tasarım)
@@ -153,6 +155,7 @@ export default function PrintOrder() {
               <Row k="Pasta üstü yazı" v={order.cakeText && `“${order.cakeText}”`} />
               <Row k="Tebrik kartı" v={order.cardText && `“${order.cardText}”`} />
               <Row k="Kutu" v={data.boxes} />
+              <Row k="Altlık" v={data.boards} />
               <Row k="Tasarım" v={order.designNotes} />
               <Row k="Notlar" v={order.notes} />
             </dl>

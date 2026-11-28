@@ -20,9 +20,35 @@ export const BOX_CATEGORY = 'Kutu'
 export const DEFAULT_BOXES = ['Küçük kutu', 'Orta kutu', 'Büyük kutu', 'Cupcake kutusu']
 /** Kutu stoğu bu sayının altına inince uyarılır (Stok’tan her kutu için değiştirilebilir) */
 export const DEFAULT_BOX_MIN = 5
+/** Pasta altlıkları: siparişte seçilen altlık stoktan düşer */
+export const BOARD_CATEGORY = 'Altlık'
+
+/**
+ * Siparişte seçilen ambalaj kalemleri (stok kategorisi → varsayılan kalemler).
+ * Varsayılan kalemlerin kimlikleri sabit: birden çok cihaz aynı anda oluştursa da çoğalmaz.
+ */
+export const PACKAGING: { category: string; items: { id: string; name: string }[] }[] = [
+  {
+    category: BOX_CATEGORY,
+    items: [
+      { id: 'kutu-kucuk', name: DEFAULT_BOXES[0] },
+      { id: 'kutu-orta', name: DEFAULT_BOXES[1] },
+      { id: 'kutu-buyuk', name: DEFAULT_BOXES[2] },
+      { id: 'kutu-cupcake', name: DEFAULT_BOXES[3] },
+    ],
+  },
+  {
+    category: BOARD_CATEGORY,
+    items: [
+      { id: 'altlik-kucuk', name: 'Küçük altlık' },
+      { id: 'altlik-orta', name: 'Orta altlık' },
+      { id: 'altlik-buyuk', name: 'Büyük altlık' },
+    ],
+  },
+]
 
 /** Ayar verisi sürümü. Artırınca ensureSettings içine geçişini ekleyin. */
-export const SETTINGS_REV = 4
+export const SETTINGS_REV = 5
 
 export function defaultSettings(): Settings {
   return {
@@ -69,7 +95,7 @@ export function defaultSettings(): Settings {
         'Kutu / paketleme',
       ],
       stockUnits: ['kg', 'g', 'lt', 'ml', 'adet', 'paket', 'kutu'],
-      stockCategories: ['Kutu', 'Un ve şeker', 'Süt ürünleri', 'Çikolata', 'Meyve', 'Süsleme', 'Ambalaj', 'Diğer'],
+      stockCategories: ['Kutu', 'Altlık', 'Un ve şeker', 'Süt ürünleri', 'Çikolata', 'Meyve', 'Süsleme', 'Ambalaj', 'Diğer'],
     },
   }
 }

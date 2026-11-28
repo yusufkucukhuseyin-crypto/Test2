@@ -4,7 +4,7 @@ import './index.css'
 import App from './App'
 import { ensureSettings } from './db/actions'
 import { initPwa } from './lib/pwa'
-import { initCloud } from './lib/cloud'
+import { hasCloudSession, initCloud } from './lib/cloud'
 
 function StorageError({ message }: { message: string }) {
   return (
@@ -26,7 +26,8 @@ async function start() {
   initPwa()
   const root = createRoot(document.getElementById('root')!)
   try {
-    await ensureSettings()
+    // Buluta giriş yapılmışsa sürüm güncellemesi ilk eşitlemeden sonra tamamlanır
+    await ensureSettings({ quiet: hasCloudSession() })
   } catch (e) {
     console.error(e)
     root.render(<StorageError message={(e as Error)?.message ?? String(e)} />)

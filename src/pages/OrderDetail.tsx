@@ -60,15 +60,17 @@ export default function OrderDetail() {
   const data = useLiveQuery(async () => {
     const order = await db.orders.get(id)
     if (!order) return { order: null }
-    const [customer, payments, images, moves, boxItems] = await Promise.all([
+    const [customer, payments, images, moves, boxItems, boardItems] = await Promise.all([
       db.customers.get(order.customerId),
       db.payments.where('orderId').equals(id).sortBy('date'),
       db.images.where('orderId').equals(id).sortBy('createdAt'),
       db.stockMoves.where('orderId').equals(id).toArray(),
       db.stockItems.bulkGet((order.boxes ?? []).map((b) => b.itemId)),
+      db.stockItems.bulkGet((order.boards ?? []).map((b) => b.itemId)),
     ])
     const boxes = (order.boxes ?? []).map((b, i) => ({ name: boxItems[i]?.name ?? 'Silinmiş kutu', qty: b.qty }))
-    return { order, customer, payments, images, moves, boxes }
+    const boards = (order.boards ?? []).map((b, i) => ({ name: boardItems[i]?.name ?? 'Silinmiş altlık', qty: b.qty }))
+    return { order, customer, payments, images, moves, boxes, boards }
   }, [id])
 
   if (!settings || !data) return null
@@ -81,7 +83,7 @@ export default function OrderDetail() {
       />
     )
 
-  const { order, customer, payments = [], images = [], moves = [], boxes = [] } = data
+  const { order, customer, payments = [], images = [], moves = [], boxes = [], boards = [] } = data
   const pt = productTypeOf(settings, order.productType)
   const paid = paidTotal(payments)
   const balance = order.agreedPrice - paid
@@ -226,7 +228,7 @@ export default function OrderDetail() {
         ]}
       />
 
-      {tab === 'detay' && <DetailsTab order={order} customer={customer} summary={orderSummary(order, pt)} boxes={boxes} />}
+      {tab === 'detay' && <DetailsTab order={order} customer={customer} summary={orderSummary(order, pt)} boxes={boxes} boards={boards} />}
       {tab === 'tasarim' && <DesignTab order={order} images={images} />}
       {tab === 'odeme' && <PaymentsTab order={order} payments={payments} settings={settings} balance={balance} />}
       {tab === 'maliyet' && <CostTab order={order} moves={moves} cost={cost} />}
@@ -241,11 +243,13 @@ function DetailsTab({
   customer,
   summary,
   boxes,
+  boards,
 }: {
   order: Order
   customer?: import('../db/types').Customer
   summary: string
   boxes: { name: string; qty: number }[]
+  boards: { name: string; qty: number }[]
 }) {
   const rows: [string, ReactNode][] = [
     ['Kek cinsi', order.cakeType],
@@ -255,6 +259,7 @@ function DetailsTab({
     ['Tebrik kartı yazısı', order.cardText && `“${order.cardText}”`],
     ['Kat sayısı', order.tiers],
     ['Kutu', boxes.length ? boxes.map((b) => `${b.name} × ${b.qty}`).join(', ') : undefined],
+    ['Altlık', boards.length ? boards.map((b) => `${b.name} × ${b.qty}`).join(', ') : undefined],
     ['Tasarım beklentileri', order.designNotes],
     [
       'Teslimat türü',

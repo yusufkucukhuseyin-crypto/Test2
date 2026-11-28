@@ -3,6 +3,7 @@ import { liveQuery } from 'dexie'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import { db, FIRST_SYNC_TABLES, outboxKey, SYNC_TABLES, type SyncTable } from '../db/db'
 import { ask } from '../components/confirm'
+import { ensureSettings } from '../db/actions'
 
 /**
  * Bulut eşitleme (Supabase).
@@ -64,6 +65,8 @@ let rerun = false
 let started = false
 /** Bu hesapla bu cihazdaki ilk eşitleme kararı verildi mi (verilmeden hiçbir şey gönderilmez) */
 let ready = false
+/** Bu oturumda ilk eşitlemeden sonra ayar güncellemesi / varsayılan kalemler yapıldı mı */
+let settled = false
 
 const SYNCED = new Set<string>(SYNC_TABLES)
 
@@ -132,6 +135,16 @@ export async function signOut() {
   setState({ phase: 'off', email: undefined, error: undefined })
 }
 
+/** Bu cihazda buluta giriş yapılmış mı (açılışta ayar güncellemesini ertelemek için) */
+export function hasCloudSession(): boolean {
+  if (!cloudEnabled) return false
+  try {
+    return Boolean(localStorage.getItem('luma-auth'))
+  } catch {
+    return false
+  }
+}
+
 export function syncNow() {
   schedule(0)
 }
@@ -139,6 +152,7 @@ export function syncNow() {
 function stop() {
   uid = null
   ready = false
+  settled = false
   clearTimeout(timer)
   clearInterval(poller)
   if (channel) client().removeChannel(channel)
@@ -232,8 +246,14 @@ async function run() {
       ready = true
     }
     await pullNewTables()
-    const pushed = await push()
+    let pushed = await push()
     await pull()
+    if (!settled) {
+      // Buluttaki güncel verilerle: sürüm geçişleri ve varsayılan kutu / altlık kalemleri (gerekirse gönderilir)
+      settled = true
+      await ensureSettings()
+      pushed = (await push()) || pushed
+    }
     if (pushed && channel) channel.send({ type: 'broadcast', event: 'changed', payload: {} }).catch(() => {})
     setState({ phase: 'idle', lastSync: Date.now(), error: undefined })
   } catch (e) {

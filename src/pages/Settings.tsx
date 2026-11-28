@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, ImageUp, Trash2, X } from 'lucide-react'
+import { Check, ImageUp, Lock, Trash2, X } from 'lucide-react'
 import { db } from '../db/db'
-import { ACCENTS } from '../db/defaults'
-import { setDayCapacity, updateSettings } from '../db/actions'
+import { ACCENTS, DEFAULT_DAILY_CAPACITY } from '../db/defaults'
+import { setDayCapacity, setDaysClosed, updateSettings } from '../db/actions'
 import { wipeAll } from '../db/backup'
 import { BackupButton, RestoreButton } from '../components/Backup'
 import { InstallCard } from '../components/AppInstall'
@@ -14,6 +14,7 @@ import type { OptionLists, Settings } from '../db/types'
 import { useSettings } from '../lib/hooks'
 import { WEEKDAYS, fmtDate, shiftDay, today } from '../lib/format'
 import { dominantColor, paletteFromHex, processLogo, resolveAccent } from '../lib/color'
+import { weekdayIndex } from '../lib/domain'
 import { Button, Card, CardHeader, Field, IconButton, Input, NumberInput, PageHeader, cx, useToast } from '../components/ui'
 import { ask, tell } from '../components/confirm'
 
@@ -89,29 +90,36 @@ export default function SettingsPage() {
           </Field>
         </Card>
 
-        <Card className="p-4">
-          <h2 className="font-display text-lg">Günlük kapasite (sipariş sayısı)</h2>
+        <Card className="p-4" data-testid="workdays">
+          <h2 className="font-display text-lg">Çalışma günleri</h2>
           <p className="mb-3 text-sm text-muted">
-            Aynı gün teslim edebileceğiniz sipariş sayısı. Takvimde: hiç sipariş yoksa <b>Uygun</b>, kapasiteden azsa <b>Yoğun</b>,
-            kapasite kadarsa <b>Dolu</b>, fazlaysa <b>Kapasite aşıldı</b>. Kapasite dolu olsa da sipariş girebilirsiniz; yalnızca uyarı
-            verilir. 0 olan gün kapalıdır.
+            Haftanın hangi günleri teslim yaptığınızı seçin. Kapalı günler takvimde taralı görünür ve o güne sipariş girerken uyarı verilir.
+            Tek tek günleri (tatil, izin) Takvim’den ya da aşağıdaki “Kapalı günler”den kapatabilirsiniz.
           </p>
           <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-            {WEEKDAYS.map((d, i) => (
-              <label key={d} className="text-center">
-                <span className="mb-1 block text-xs text-muted">{d.slice(0, 3)}</span>
-                <NumberInput
-                  integer
-                  className="text-center"
-                  value={draft.weekdayCapacity[i]}
-                  onChange={(v) => {
+            {WEEKDAYS.map((d, i) => {
+              const open = (draft.weekdayCapacity[i] ?? 0) > 0
+              return (
+                <button
+                  type="button"
+                  key={d}
+                  aria-pressed={open}
+                  aria-label={`${d} ${open ? 'açık' : 'kapalı'}`}
+                  onClick={() => {
                     const next = [...draft.weekdayCapacity]
-                    next[i] = v ?? 0
+                    next[i] = open ? 0 : DEFAULT_DAILY_CAPACITY
                     set('weekdayCapacity', next)
                   }}
-                />
-              </label>
-            ))}
+                  className={cx(
+                    'rounded-xl border px-1 py-2 text-center text-sm transition',
+                    open ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-stone-50 text-stone-500',
+                  )}
+                >
+                  <span className="block font-medium">{d.slice(0, 3)}</span>
+                  <span className="block text-xs">{open ? 'Açık' : 'Kapalı'}</span>
+                </button>
+              )
+            })}
           </div>
         </Card>
       </div>
@@ -296,17 +304,17 @@ function ListEditor({ label, values, onChange }: { label: string; values: string
   )
 }
 
-/** Tatil / izin gibi kapalı gün aralıkları ve güne özel kapasiteler */
+/** Tatil / izin gibi kapalı gün aralıkları */
 function ClosuresCard({ settings }: { settings: Settings }) {
   const toast = useToast()
   const t = today()
   const [from, setFrom] = useState(t)
   const [to, setTo] = useState(t)
-  const [count, setCount] = useState<number | undefined>(0)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  // Önümüzdeki kapatılmış günler ve haftalık kapalı olup tek seferlik açılan günler
   const list = Object.entries(settings.capacityOverrides)
-    .filter(([d]) => d >= t)
+    .filter(([d, v]) => d >= t && (v <= 0 || (settings.weekdayCapacity[weekdayIndex(d)] ?? 0) <= 0))
     .sort((a, b) => a[0].localeCompare(b[0]))
 
   const range = (a: string, b: string) => {
@@ -317,12 +325,11 @@ function ClosuresCard({ settings }: { settings: Settings }) {
   }
 
   const add = async () => {
-    if (count === undefined) return
     setBusy(true)
     try {
       const dates = range(from, to)
-      await setDayCapacity(dates, count, note)
-      toast(count === 0 ? `${dates.length} gün kapatıldı` : `${dates.length} günün kapasitesi ${count} sipariş oldu`)
+      await setDaysClosed(dates, true, note)
+      toast(`${dates.length} gün kapatıldı`)
       setNote('')
     } finally {
       setBusy(false)
@@ -330,45 +337,42 @@ function ClosuresCard({ settings }: { settings: Settings }) {
   }
 
   return (
-    <Card className="mt-4 p-4">
-      <h2 className="font-display text-lg">Kapalı günler ve özel kapasiteler</h2>
+    <Card className="mt-4 p-4" data-testid="closures">
+      <h2 className="font-display text-lg">Kapalı günler</h2>
       <p className="mt-1 mb-3 text-sm text-muted">
-        Tatil, bayram ya da izin günleri için kapasiteyi 0 yapın (gün kapanır) veya o günlere özel bir sipariş sayısı verin.
-        Kapalı günler takvimde taralı görünür; sipariş girerken uyarı verilir.
+        Tatil, bayram ya da izin günlerini tarih aralığı seçerek kapatın. Kapalı günler takvimde taralı görünür; sipariş girerken uyarı verilir.
       </p>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_110px_1.4fr_auto]">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_1.4fr_auto]">
         <Field label="Başlangıç">
           <Input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
         </Field>
         <Field label="Bitiş">
           <Input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
         </Field>
-        <Field label="Kapasite">
-          <NumberInput integer value={count} onChange={setCount} />
-        </Field>
-        <Field label="Not">
+        <Field label="Not" className="col-span-2 md:col-span-1">
           <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Örn. Bayram tatili" />
         </Field>
         <div className="col-span-2 flex items-end md:col-span-1">
-          <Button variant="primary" className="w-full" disabled={busy || count === undefined} onClick={add}>
-            {count === 0 ? 'Kapat' : 'Uygula'}
+          <Button variant="primary" className="w-full" icon={<Lock size={15} />} disabled={busy} onClick={add}>
+            Kapat
           </Button>
         </div>
       </div>
       {list.length > 0 && (
         <div className="mt-4 divide-y divide-line rounded-xl border border-line">
-          {list.map(([d, h]) => (
+          {list.map(([d, v]) => (
             <div key={d} className="flex items-center gap-3 px-3 py-2 text-sm">
               <span className="min-w-0 flex-1">
                 {fmtDate(d, 'd MMMM yyyy, EEEE')}
                 {settings.dayNotes?.[d] && <span className="text-muted"> · {settings.dayNotes[d]}</span>}
               </span>
-              <span className={cx('tabular-nums', h === 0 ? 'text-stone-500' : 'text-ink')}>{h === 0 ? 'Kapalı' : `${h} sipariş`}</span>
+              <span className={cx(v <= 0 ? 'text-stone-500' : 'text-emerald-700')}>{v <= 0 ? 'Kapalı' : 'Açık (bu gün için)'}</span>
               <IconButton
-                label="Kaldır"
+                label={v <= 0 ? 'Günü aç' : 'Haftalık düzene dön'}
                 onClick={async () => {
-                  await setDayCapacity([d], undefined, '')
-                  toast('Varsayılan kapasiteye dönüldü')
+                  if (v <= 0) await setDaysClosed([d], false, '')
+                  else await setDayCapacity([d], undefined, '')
+                  toast(v <= 0 ? 'Gün açıldı' : 'Haftalık düzene dönüldü')
                 }}
               >
                 <X size={16} />

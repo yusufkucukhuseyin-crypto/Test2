@@ -1,16 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { addMonths, endOfMonth, endOfWeek, startOfMonth, startOfWeek, eachDayOfInterval, format } from 'date-fns'
 import { tr } from 'date-fns/locale'
-import { AlertTriangle, ChevronLeft, ChevronRight, Gift, Lock, Plus } from 'lucide-react'
-import { setDayCapacity } from '../db/actions'
+import { AlertTriangle, ChevronLeft, ChevronRight, Gift, Lock, Plus, Unlock } from 'lucide-react'
+import { setDaysClosed } from '../db/actions'
 import { useCoreData, sortByDelivery } from '../lib/data'
 import { useSettings } from '../lib/hooks'
-import { productTypeOf, specialDayText, upcomingSpecialDays, weekdayIndex, capacityFor } from '../lib/domain'
+import { productTypeOf, specialDayText, upcomingSpecialDays, weekdayIndex } from '../lib/domain'
 import { WEEKDAYS, WEEKDAYS_SHORT, fmtDate, isoDate, today } from '../lib/format'
-import { TONE, countByDay, dayStatus, fmtCount } from '../lib/capacity'
+import { isClosed } from '../lib/capacity'
 import { OrderRow } from '../components/shared'
-import { Button, Card, IconButton, Input, LinkButton, NumberInput, PageHeader, cx, useToast } from '../components/ui'
+import { Button, Card, IconButton, Input, LinkButton, PageHeader, cx, useToast } from '../components/ui'
 
 export default function CalendarPage() {
   const settings = useSettings()
@@ -18,6 +18,7 @@ export default function CalendarPage() {
   const toast = useToast()
   const [month, setMonth] = useState(() => startOfMonth(new Date()))
   const [selected, setSelected] = useState(today())
+  const listRef = useRef<HTMLDivElement>(null)
 
   const days = useMemo(
     () =>
@@ -42,23 +43,22 @@ export default function CalendarPage() {
   if (!settings || !data) return null
   const t = today()
   const monthKey = format(month, 'yyyy-MM')
-  const counts = countByDay(data.orders)
   const dayOrders = (d: string) => data.orders.filter((o) => o.deliveryDate === d && o.status !== 'iptal').sort(sortByDelivery)
   const selOrders = dayOrders(selected)
-  const sel = dayStatus(settings, counts, selected)
-  const defaultCap = settings.weekdayCapacity[weekdayIndex(selected)] ?? 0
-  const isOverride = settings.capacityOverrides[selected] !== undefined
-
-  const changeCapacity = async (count: number | undefined) => {
-    await setDayCapacity([selected], count)
-    toast(count === 0 ? 'Gün kapatıldı' : 'Kapasite güncellendi')
+  const selClosed = isClosed(settings, selected)
+  const select = (d: string) => {
+    setSelected(d)
+    // Telefonda seçilen günün teslim listesi takvimin altında: siparişi varsa oraya kaydır
+    if (window.matchMedia('(max-width: 1279px)').matches && dayOrders(d).length) {
+      setTimeout(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+    }
   }
 
   return (
     <div>
       <PageHeader
         title="Takvim"
-        subtitle="Teslimler ve günlük doluluk (aynı gün teslim edilecek sipariş sayısı)"
+        subtitle="Teslimler ve kapalı günler · siparişe dokunarak açın"
         actions={
           <div className="flex items-center gap-1">
             <IconButton label="Önceki ay" onClick={() => setMonth(addMonths(month, -1))}>
@@ -94,24 +94,30 @@ export default function CalendarPage() {
             {days.map((d) => {
               const inMonth = d.startsWith(monthKey)
               const orders = dayOrders(d)
-              const st = dayStatus(settings, counts, d)
-              const colored = d >= t && inMonth
+              const closed = isClosed(settings, d)
               const sp = specialsByDate.get(d)
               const note = settings.dayNotes?.[d]
               return (
-                <button
-                  type="button"
+                <div
                   key={d}
+                  role="button"
+                  tabIndex={0}
                   data-date={d}
-                  data-tone={colored ? st.tone : undefined}
-                  aria-label={`${fmtDate(d, 'd MMMM EEEE')}${colored ? ` · ${TONE[st.tone].label}` : ''}`}
-                  onClick={() => setSelected(d)}
+                  data-closed={closed ? '1' : undefined}
+                  aria-label={`${fmtDate(d, 'd MMMM EEEE')}${closed ? ' · kapalı' : ''}${orders.length ? ` · ${orders.length} teslim` : ''}`}
+                  aria-pressed={selected === d}
+                  onClick={() => select(d)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      select(d)
+                    }
+                  }}
                   className={cx(
-                    'relative flex min-h-[72px] flex-col items-stretch gap-1 border-r border-b border-line p-1 text-left transition sm:min-h-[108px] sm:p-1.5',
+                    'relative flex min-h-[72px] cursor-pointer flex-col items-stretch gap-1 border-r border-b border-line p-1 text-left transition outline-none sm:min-h-[112px] sm:p-1.5',
                     !inMonth && 'text-stone-400',
-                    colored && TONE[st.tone].cell,
-                    st.closed && 'bg-[repeating-linear-gradient(135deg,transparent,transparent_6px,rgba(120,113,108,0.08)_6px,rgba(120,113,108,0.08)_12px)]',
-                    selected === d ? 'ring-2 ring-accent ring-inset' : 'hover:brightness-[0.97]',
+                    closed && 'bg-[repeating-linear-gradient(135deg,transparent,transparent_6px,rgba(120,113,108,0.10)_6px,rgba(120,113,108,0.10)_12px)]',
+                    selected === d ? 'ring-2 ring-accent ring-inset' : 'hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-inset',
                     d < t && 'opacity-70',
                   )}
                 >
@@ -126,63 +132,60 @@ export default function CalendarPage() {
                     </span>
                     <span className="flex items-center gap-0.5">
                       {sp && <Gift size={13} className="text-accent" />}
-                      {st.closed && <Lock size={12} className="text-stone-400" />}
+                      {closed && <Lock size={12} className="text-stone-500" />}
                     </span>
                   </div>
-                  {colored && (
-                    <div className={cx('truncate text-[10px] leading-tight font-medium', TONE[st.tone].text)}>
-                      {st.closed ? (st.count ? 'Kapalı · sipariş var!' : note || 'Kapalı') : `${TONE[st.tone].label}${st.count ? ` · ${st.count}/${st.cap}` : ''}`}
-                      {!st.closed && note ? <span className="hidden sm:inline"> · {note}</span> : null}
+                  {(closed || note) && inMonth && (
+                    <div className={cx('truncate text-[10px] leading-tight font-medium', closed ? 'text-stone-500' : 'text-muted')}>
+                      {closed ? (orders.length ? 'Kapalı · teslim var!' : note || 'Kapalı') : note}
                     </div>
                   )}
-                  {/* Telefonda noktalar, tablette etiketler */}
+                  {/* Telefonda noktalar (güne dokununca liste açılır), tablet ve bilgisayarda tıklanabilir siparişler */}
                   <div className="flex flex-wrap gap-0.5 sm:hidden">
                     {orders.slice(0, 6).map((o) => (
-                      <span
-                        key={o.id}
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ background: productTypeOf(settings, o.productType).color }}
-                      />
+                      <span key={o.id} className="h-1.5 w-1.5 rounded-full" style={{ background: productTypeOf(settings, o.productType).color }} />
                     ))}
                   </div>
                   <div className="hidden flex-col gap-0.5 sm:flex">
-                    {orders.slice(0, 2).map((o) => (
-                      <span
+                    {orders.slice(0, 3).map((o) => (
+                      <Link
                         key={o.id}
-                        className="truncate rounded bg-white/80 px-1 py-0.5 text-[11px] leading-tight text-ink"
+                        to={`/siparisler/${o.id}`}
+                        data-order={o.no}
+                        onClick={(e) => e.stopPropagation()}
+                        title={`#${o.no} ${data.customerById.get(o.customerId)?.name ?? ''}${o.deliveryTime ? ` · ${o.deliveryTime}` : ''}`}
+                        className="truncate rounded bg-white/90 px-1 py-0.5 text-[11px] leading-tight text-ink shadow-[0_0_0_1px_rgba(0,0,0,0.04)] hover:bg-accent-soft hover:text-accent-ink"
                         style={{ borderLeft: `3px solid ${productTypeOf(settings, o.productType).color}` }}
                       >
-                        🎂 {data.customerById.get(o.customerId)?.name.split(' ')[0]}
-                      </span>
+                        {o.deliveryTime ? `${o.deliveryTime} ` : ''}
+                        {data.customerById.get(o.customerId)?.name.split(' ')[0] ?? '—'}
+                      </Link>
                     ))}
-                    {orders.length > 2 && <span className="text-[11px] text-muted">+{orders.length - 2} teslim</span>}
+                    {orders.length > 3 && <span className="px-1 text-[11px] text-muted">+{orders.length - 3} teslim</span>}
                   </div>
-                </button>
+                </div>
               )
             })}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-xs text-muted">
-            {(['uygun', 'yogun', 'dolu', 'asim'] as const).map((k) => (
-              <span key={k} className="inline-flex items-center gap-1.5">
-                <span className={cx('h-2.5 w-2.5 rounded-full', TONE[k].dot)} />
-                {TONE[k].label}
-              </span>
-            ))}
             <span className="inline-flex items-center gap-1.5">
-              <Lock size={12} /> Kapalı gün
+              <Lock size={12} /> Kapalı gün (taralı)
             </span>
-            <span>Günlük kapasite: {settings.weekdayCapacity[0]} sipariş (Ayarlar’dan değişir)</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Gift size={12} className="text-accent" /> Müşterinin özel günü
+            </span>
+            <span>Bir güne dokunun: teslimleri ve gün kapatma aşağıda.</span>
           </div>
         </Card>
 
         {/* Seçili gün */}
         <div className="space-y-4">
-          <Card className="p-4">
-            <div className="flex items-start justify-between gap-2">
+          <Card className="overflow-hidden" data-testid="day-orders">
+            <div ref={listRef} className="flex scroll-mt-20 items-start justify-between gap-2 px-4 pt-4 pb-2">
               <div>
                 <div className="font-display text-xl">{fmtDate(selected, 'd MMMM')}</div>
                 <div className="text-sm text-muted">
-                  {WEEKDAYS[weekdayIndex(selected)]}
+                  {WEEKDAYS[weekdayIndex(selected)]} · {selOrders.length ? `${selOrders.length} teslim` : 'teslim yok'}
                   {settings.dayNotes?.[selected] ? ` · ${settings.dayNotes[selected]}` : ''}
                 </div>
               </div>
@@ -190,47 +193,14 @@ export default function CalendarPage() {
                 Sipariş ekle
               </LinkButton>
             </div>
-
-            <div className="mt-4 flex items-center gap-2">
-              <span className={cx('rounded-full px-2.5 py-1 text-sm font-medium', TONE[sel.tone].chip)}>{TONE[sel.tone].label}</span>
-              <span className="text-sm text-muted">{sel.closed ? 'Kapalı gün' : fmtCount(sel)}</span>
-            </div>
-
-            {sel.tone === 'asim' && selected >= t && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-800">
+            {selClosed && selOrders.length > 0 && selected >= t && (
+              <div className="mx-4 mb-2 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
                 <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-                {sel.closed ? 'Gün kapalı ama teslim edilecek sipariş var.' : `Bu güne kapasiteden fazla sipariş girildi (${fmtCount(sel)}).`}
+                Gün kapalı ama teslim edilecek sipariş var.
               </div>
             )}
-
-            <CapacityEditor
-              key={selected}
-              current={capacityFor(settings, selected)}
-              defaultCap={defaultCap}
-              isOverride={isOverride}
-              note={settings.dayNotes?.[selected] ?? ''}
-              onSave={changeCapacity}
-              onNote={(n) => setDayCapacity([selected], isOverride ? settings.capacityOverrides[selected] : undefined, n)}
-            />
-          </Card>
-
-          {specialsByDate.get(selected) && (
-            <Card className="p-4">
-              <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <Gift size={16} className="text-accent" /> Özel günler
-              </div>
-              {specialsByDate.get(selected)!.map((u) => (
-                <div key={u.special.id} className="text-sm">
-                  <b>{u.customer.name}</b> · {specialDayText(u)}
-                </div>
-              ))}
-            </Card>
-          )}
-
-          <Card className="overflow-hidden">
-            <div className="px-4 pt-4 pb-2 text-sm font-semibold">Teslimler ({selOrders.length})</div>
             {selOrders.length ? (
-              <div className="divide-y divide-line">
+              <div className="divide-y divide-line border-t border-line">
                 {selOrders.map((o) => (
                   <OrderRow
                     key={o.id}
@@ -247,68 +217,60 @@ export default function CalendarPage() {
             )}
           </Card>
 
+          {specialsByDate.get(selected) && (
+            <Card className="p-4">
+              <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                <Gift size={16} className="text-accent" /> Özel günler
+              </div>
+              {specialsByDate.get(selected)!.map((u) => (
+                <div key={u.special.id} className="text-sm">
+                  <b>{u.customer.name}</b> · {specialDayText(u)}
+                </div>
+              ))}
+            </Card>
+          )}
+
+          <Card className="p-4">
+            <DayControls
+              key={selected}
+              closed={selClosed}
+              note={settings.dayNotes?.[selected] ?? ''}
+              onToggle={async () => {
+                await setDaysClosed([selected], !selClosed)
+                toast(selClosed ? 'Gün açıldı' : 'Gün kapatıldı')
+              }}
+              onNote={(n) => setDaysClosed([selected], selClosed, n)}
+            />
+          </Card>
         </div>
       </div>
     </div>
   )
 }
 
-function CapacityEditor({
-  current,
-  defaultCap,
-  isOverride,
+/** Seçili günü kapatma / açma ve gün notu */
+function DayControls({
+  closed,
   note,
-  onSave,
+  onToggle,
   onNote,
 }: {
-  current: number
-  defaultCap: number
-  isOverride: boolean
+  closed: boolean
   note: string
-  onSave: (count: number | undefined) => void
+  onToggle: () => void
   onNote: (n: string) => void
 }) {
-  const [hours, setHours] = useState<number | undefined>(current)
   const [noteDraft, setNoteDraft] = useState(note)
   return (
-    <div className="mt-4 space-y-3 border-t border-line pt-4">
-      <div className="text-[13px] font-medium text-muted">Bu günün kapasitesi (sipariş sayısı)</div>
+    <div className="space-y-3" data-testid="day-controls">
       <div className="flex flex-wrap items-center gap-2">
-        <NumberInput className="w-24" value={hours} onChange={setHours} min={0} step={1} aria-label="Kapasite (sipariş)" />
-        <Button variant="primary" disabled={hours === undefined || hours === current} onClick={() => onSave(hours === defaultCap ? undefined : hours)}>
-          Kaydet
+        <span className={cx('inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-sm font-medium', closed ? 'bg-stone-200 text-stone-700' : 'bg-emerald-50 text-emerald-800')}>
+          {closed ? <Lock size={13} /> : <Unlock size={13} />}
+          {closed ? 'Kapalı gün' : 'Açık gün'}
+        </span>
+        <Button size="sm" icon={closed ? <Unlock size={15} /> : <Lock size={15} />} onClick={onToggle}>
+          {closed ? 'Günü aç' : 'Günü kapat'}
         </Button>
-        {current > 0 ? (
-          <Button
-            icon={<Lock size={15} />}
-            onClick={() => {
-              setHours(0)
-              onSave(0)
-            }}
-          >
-            Günü kapat
-          </Button>
-        ) : (
-          <Button
-            onClick={() => {
-              setHours(defaultCap)
-              onSave(undefined)
-            }}
-          >
-            Aç ({defaultCap} sipariş)
-          </Button>
-        )}
-        {isOverride && current > 0 && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setHours(defaultCap)
-              onSave(undefined)
-            }}
-          >
-            Varsayılan ({defaultCap} sipariş)
-          </Button>
-        )}
       </div>
       <div className="flex gap-2">
         <Input className="h-10" placeholder="Not (Bayram, izin, fuar…)" value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} />
@@ -319,7 +281,11 @@ function CapacityEditor({
         )}
       </div>
       <p className="text-xs text-muted">
-        Kapalı (0) günler takvimde taralı görünür ve sipariş girerken uyarı verilir. Birden fazla günü birlikte kapatmak için <Link to="/ayarlar" className="text-accent-ink underline">Ayarlar → Kapalı günler</Link>.
+        Kapalı günler takvimde taralı görünür; o güne sipariş girerken uyarı verilir. Birden fazla günü birlikte kapatmak için{' '}
+        <Link to="/ayarlar" className="text-accent-ink underline">
+          Ayarlar → Kapalı günler
+        </Link>
+        .
       </p>
     </div>
   )

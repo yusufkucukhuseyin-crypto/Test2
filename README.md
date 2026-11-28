@@ -8,19 +8,19 @@ olmadan da çalışır.
 
 | Bölüm | Neler yapılabilir |
 |---|---|
-| **Ana sayfa** | Bugünün teslimleri, önümüzdeki 7 gün, tarihi geçmiş açık siparişler, kapasitesi aşılan günler, bekleyen tahsilat (dokununca liste), yedek hatırlatması; karşılamada adınız (“Merhaba Sabiş”) |
+| **Ana sayfa** | Bugünün teslimleri, önümüzdeki 7 gün, tarihi geçmiş açık siparişler, kapalı olduğu hâlde teslimi olan günler, bekleyen tahsilat (dokununca liste), yedek hatırlatması; karşılamada adınız (“Merhaba Sabiş”) |
 | **Siparişler** | Müşteri, ürün (fiyat listesinden), kişi sayısı / adet, kat, kek cinsi (Vanilya / Kakao), krema cinsi (Vanilyalı / Çikolatalı), iç dolgu (birden çok), pasta üstü yazı, tebrik kartı yazısı, tasarım beklentileri, teslim tarihi/saati, gel-al / adrese teslim (+ teslimat ücreti). **Anlaşılan tutar** fiyat listesinden (dilim fiyatı × kişi) otomatik gelir, elle değiştirilebilir; **toplam = anlaşılan tutar + ekstralar + teslimat − indirim**. **Ücretsiz (ikram)** işaretlenebilir. Siparişte kullanılan **kutu** ve **altlık** işaretlenerek seçilir ve stoktan düşer. Alınan kapora ve alınan ücret (düzenlemede de), kalan bakiye. Durum: Onaylandı / Teslim edildi / İptal edildi |
 | **Yazdırma** | Sipariş detayında **Yazdır**: logolu A4 sipariş fişi (müşteri, teslim, içerik, yazılar, görseller, fiyat ve kalan ödeme). **Siparişler → Seç ve yazdır**: seçilen siparişlerin yalnızca içeriği, A4’e **6 (2×3) ya da 4 (2×2)** kart, kesim çizgili |
 | **Fiyat listesi** | Pasta türleri, içerikleri ve dilim / adet fiyatları; **hızlı hesapla** (tür + kişi sayısı + indirim) ve bu fiyatla sipariş oluşturma |
 | **Tasarım** | Siparişe görsel yükleme: müşteri referansı, taslak / görüşme, onaylanan tasarım, bitmiş ürün |
 | **Müşteri kartları** | Telefon **ya da WhatsApp kullanıcı adı** (numara bilinmiyorsa), Instagram, **bizi nereden buldu** (listeden seçim), adres, alerji / diyet uyarısı, notlar, özel günler. Geçmiş siparişler görselleriyle; tek tuşla **“Tekrarla”** |
 | **Özel günler** | Menüdeki ayrı sayfada müşterilerin yaklaşan doğum günü, yıl dönümü gibi kutlamaları (7 gün / 30 gün / 3 ay / 1 yıl); kimin, hangi kutlama, kaç gün kaldı, sipariş alındı mı. 7 gün içindekilerin sayısı menüde görünür |
-| **Takvim** | Aylık görünüm; her gün teslim edilecek sipariş sayısına göre renklenir: **Uygun** (0), **Yoğun** (1), **Dolu** (2), **Kapasite aşıldı** (3+). Güne özel kapasite, not ve günü kapatma |
+| **Takvim** | Aylık görünüm; günün teslimleri (bilgisayar / tablette hücredeki siparişe tıklayınca sipariş açılır; telefonda güne dokununca liste), gün notu, **günü kapatma / açma** |
 | **Katalog** | Bitmiş ürün fotoğrafları; ürün türüne göre filtre; **“Bu modelden sipariş”** |
 | **Tarifler** | Tarif defteri: kategorilere göre katalog, kaynak (kurs/kitap/defter) filtresi, arama (malzemeyle de), favoriler; malzemeleri **×½…×3** ya da **kalıba göre** (ör. 20 → 24 cm) ölçekleme; adımları işaretleme, mutfak modu (ekran kapanmaz); tarif sayfası fotoğrafları (yakınlaştırılabilir); pasta kurgusu (kek + krema + dolgu tariflerini bağlama); **tarif paketi (.json)** yükleme |
 | **Stok** | **Kutu stoğu** (Küçük / Orta / Büyük / Cupcake) ve **altlık stoğu** (Küçük / Orta / Büyük): siparişte seçilen kutu / altlık düşer, iptalde geri döner, en az seviyenin altına inince menüde Stok’un yanında uyarı sayısı. Malzeme miktarı ve birim maliyeti, alışta ağırlıklı ortalama maliyet, kullanım, sayım, minimum seviye uyarısı. Siparişe malzeme yazınca **maliyet ve brüt kâr** |
 | **Raporlar** | **Tümü / Ücretli / Ücretsiz** süzgeci ve ücretsiz verilenlerin değeri; aylık ciro, tahsilat, ortalama sipariş, son 12 ay grafiği, ürün ve kutlama türü dağılımı, en çok sipariş veren müşteriler |
-| **Ayarlar** | **Bulut eşitleme** (giriş / çıkış, durum), işletme adı, karşılama adı, **logo** (tema rengi logodan otomatik alınır) ve renk teması, günlük kapasite, kapalı günler, seçenek listeleri, yedek alma / geri yükleme |
+| **Ayarlar** | **Bulut eşitleme** (giriş / çıkış, durum), işletme adı, karşılama adı, **logo** (tema rengi logodan otomatik alınır) ve renk teması, çalışma günleri, kapalı günler, seçenek listeleri, yedek alma / geri yükleme |
 
 Sol menü tablet ve bilgisayarda **küçültülebilir** (yalnızca simgeler) ya da **gizlenebilir**.
 
@@ -39,11 +39,11 @@ Paketteki her tarifin kalıcı bir anahtarı vardır: aynı paket ikinci kez (ya
     "parts": [], "images": [{ "key": "kurs-sayfa1", "data": "data:image/jpeg;base64,…", "kind": "referans" }] }] }
 ```
 
-## Günlük kapasite
+## Kapalı günler
 
-Kapasite, aynı gün teslim edilebilecek sipariş sayısıdır (varsayılan her gün 2, Pazar dahil). Takvim günleri bu sayıya göre
-renklenir; kapasite dolu bir güne sipariş girerken form uyarır ve en yakın uygun günü önerir, ama kaydetmeye engel olmaz.
-Tatil / izin günleri Takvim’den ya da *Ayarlar → Kapalı günler* bölümünden kapatılır (0 = kapalı).
+Günler açık ya da kapalıdır (doluluk / kapasite gösterilmez). Haftalık düzen *Ayarlar → Çalışma günleri*nden; tatil / izin
+günleri Takvim’den ya da *Ayarlar → Kapalı günler*den kapatılır. Kapalı güne sipariş girerken form uyarır ve en yakın açık
+günü önerir, ama kaydetmeye engel olmaz. (Veride: `weekdayCapacity` / `capacityOverrides` değeri 0 = kapalı.)
 
 ## Verilerin saklanması ve bulut eşitleme
 
@@ -109,7 +109,7 @@ Dosyalar’a / Drive’a kaydedin), yeni yerde ilk açılışta **Yedekten geri 
 ```
 src/
   db/          veri modeli (types), veritabanı (Dexie), işlemler, yedekleme, örnek veri
-  lib/         biçimlendirme, iş kuralları (kapasite, fiyat, hatırlatma), renk / logo, görsel sıkıştırma
+  lib/         biçimlendirme, iş kuralları (kapalı günler, fiyat, hatırlatma), renk / logo, görsel sıkıştırma
   components/  ortak arayüz parçaları, yerleşim, müşteri formu, görsel görüntüleyici
   pages/       ekranlar
 ```

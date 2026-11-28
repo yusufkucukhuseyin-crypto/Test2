@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { CheckSquare, ClipboardList, Plus, Printer, Search, X } from 'lucide-react'
+import { CheckSquare, ClipboardList, Lock, Plus, Printer, Search, X } from 'lucide-react'
 import { endOfWeek, startOfWeek } from 'date-fns'
 import { STATUS, STATUS_ORDER, isOpen } from '../lib/domain'
-import { TONE, countByDay, dayStatus, fmtCount } from '../lib/capacity'
+import { countByDay, isClosed } from '../lib/capacity'
 import { fmtDate, isoDate, matches, relDay, today, money } from '../lib/format'
 import { useCoreData, sortByDelivery } from '../lib/data'
 import { useSettings } from '../lib/hooks'
@@ -183,8 +183,7 @@ export default function Orders() {
       ) : (
         <div className="space-y-4">
           {groups.map(([date, orders]) => {
-            const st = dayStatus(settings, counts, date)
-            const tone = TONE[st.tone]
+            const closed = isClosed(settings, date)
             return (
               <div key={date}>
                 <div className="mb-1.5 flex items-baseline justify-between px-1">
@@ -193,8 +192,10 @@ export default function Orders() {
                     <span className="ml-2 font-normal text-muted">{relDay(date)}</span>
                   </div>
                   {date >= t && (
-                    <span className={cx('text-xs font-medium', tone.text)} title="O günün doluluğu">
-                      {st.closed ? 'Kapalı gün' : `${tone.label} · ${fmtCount(st)}`}
+                    <span className={cx('inline-flex items-center gap-1 text-xs', closed ? 'font-medium text-stone-500' : 'text-muted')}>
+                      {closed && <Lock size={11} />}
+                      {closed ? 'Kapalı gün · ' : ''}
+                      {counts[date] ?? 0} teslim
                     </span>
                   )}
                 </div>

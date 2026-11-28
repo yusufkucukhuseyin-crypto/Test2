@@ -22,6 +22,7 @@ import type {
   StockMove,
 } from './types'
 import { today, uid } from '../lib/format'
+import { weekdayIndex } from '../lib/domain'
 import { processImage } from '../lib/image'
 
 /* ---------------- Ayarlar ---------------- */
@@ -369,6 +370,26 @@ export async function setDayCapacity(dates: string[], count: number | undefined,
   for (const d of dates) {
     if (count === undefined) delete overrides[d]
     else overrides[d] = count
+    if (note !== undefined) {
+      if (note.trim()) notes[d] = note.trim()
+      else delete notes[d]
+    }
+  }
+  await db.settings.update('main', { capacityOverrides: overrides, dayNotes: notes })
+}
+
+/**
+ * Günleri kapatır ya da açar. Açarken: haftalık düzende açık günse özel ayar kalkar; haftalık kapalı günse
+ * yalnızca o gün açılır. note verilirse günün notu da güncellenir.
+ */
+export async function setDaysClosed(dates: string[], closed: boolean, note?: string) {
+  const s = (await db.settings.get('main'))!
+  const overrides = { ...s.capacityOverrides }
+  const notes = { ...(s.dayNotes ?? {}) }
+  for (const d of dates) {
+    if (closed) overrides[d] = 0
+    else if ((s.weekdayCapacity[weekdayIndex(d)] ?? 0) > 0) delete overrides[d]
+    else overrides[d] = DEFAULT_DAILY_CAPACITY
     if (note !== undefined) {
       if (note.trim()) notes[d] = note.trim()
       else delete notes[d]

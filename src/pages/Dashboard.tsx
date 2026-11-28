@@ -6,7 +6,7 @@ import { loadDemoData } from '../db/seed'
 import { useCoreData, sortByDelivery } from '../lib/data'
 import { useSettings } from '../lib/hooks'
 import { isOpen } from '../lib/domain'
-import { countByDay, dayStatus } from '../lib/capacity'
+import { countByDay, isClosed } from '../lib/capacity'
 import { fmtDate, isoDate, money, shiftDay, today } from '../lib/format'
 import { OrderRow } from '../components/shared'
 import { InstallCard } from '../components/AppInstall'
@@ -41,9 +41,9 @@ export default function Dashboard() {
 
   if (!settings || !data || !view) return null
 
-  // Önümüzdeki 14 günde kapasitesi aşılan (ya da kapalı olup siparişi olan) günler
+  // Önümüzdeki 14 günde kapalı olduğu hâlde teslimi olan günler
   const counts = countByDay(data.orders)
-  const overDays = Array.from({ length: 14 }, (_, i) => shiftDay(t, i)).filter((d) => dayStatus(settings, counts, d).tone === 'asim')
+  const overDays = Array.from({ length: 14 }, (_, i) => shiftDay(t, i)).filter((d) => (counts[d] ?? 0) > 0 && isClosed(settings, d))
 
   const empty = data.orders.length === 0 && data.customers.length === 0
 
@@ -175,9 +175,9 @@ export default function Dashboard() {
               <div className="flex items-start gap-2 text-sm text-amber-900">
                 <AlertTriangle size={18} className="mt-0.5 shrink-0" />
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="font-semibold">Kapasite uyarısı</div>
+                  <div className="font-semibold">Kapalı günde teslim</div>
                   <div>
-                    Kapasiteden fazla sipariş olan günler:{' '}
+                    Kapalı olduğu hâlde teslimi olan günler:{' '}
                     {overDays.map((d) => `${fmtDate(d, 'd MMM')} (${counts[d] ?? 0} sipariş)`).join(', ')}
                   </div>
                   <Link to="/takvim" className="inline-block font-medium text-amber-900 underline">

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { endOfMonth, startOfMonth } from 'date-fns'
-import { History, Minus, Package, PackagePlus, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { AlertTriangle, ClipboardCheck, History, Minus, Package, PackagePlus, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { db } from '../db/db'
-import { addStockMove, deleteStockItem, deleteStockMove, saveStockItem } from '../db/actions'
+import { addStockMove, countPackaging, deleteStockItem, deleteStockMove, reservedPackaging, saveStockItem } from '../db/actions'
+import { BOARD_CATEGORY, BOX_CATEGORY } from '../db/defaults'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { StockItem, StockMove } from '../db/types'
 import { useSettings } from '../lib/hooks'
 import { fmtDate, isoDate, matches, money, num, today } from '../lib/format'
@@ -41,6 +43,19 @@ export default function Stock() {
   const [editing, setEditing] = useState<StockItem | 'new' | null>(null)
   const [moving, setMoving] = useState<{ item: StockItem; type: MoveKind } | null>(null)
   const [history, setHistory] = useState<StockItem | null>(null)
+  // Bağlantıyla gelen sayım değerleri (#/stok?sayim=[...]): sayım ekranı bunlarla dolu açılır
+  const [params, setParams] = useSearchParams()
+  const presetRaw = params.get('sayim')
+  const preset = useMemo(() => parsePreset(presetRaw), [presetRaw])
+  const [counting, setCounting] = useState(Boolean(presetRaw))
+  const closeCounting = () => {
+    setCounting(false)
+    if (presetRaw) {
+      const next = new URLSearchParams(params)
+      next.delete('sayim')
+      setParams(next, { replace: true })
+    }
+  }
 
   const isLow = (s: StockItem) => s.minQuantity !== undefined && s.minQuantity > 0 && s.quantity <= s.minQuantity
 
@@ -68,9 +83,14 @@ export default function Stock() {
         title="Stok"
         subtitle="Hammadde miktarları ve maliyetleri"
         actions={
-          <Button variant="primary" icon={<Plus size={18} />} onClick={() => setEditing('new')}>
-            Malzeme ekle
-          </Button>
+          <>
+            <Button icon={<ClipboardCheck size={18} />} onClick={() => setCounting(true)}>
+              Kutu / altlık sayımı
+            </Button>
+            <Button variant="primary" icon={<Plus size={18} />} onClick={() => setEditing('new')}>
+              Malzeme ekle
+            </Button>
+          </>
         }
       />
 
@@ -156,6 +176,7 @@ export default function Stock() {
         </Card>
       )}
 
+      {counting && <PackagingCountModal items={items} preset={preset} onClose={closeCounting} />}
       <ItemModal item={editing} onClose={() => setEditing(null)} units={settings.options.stockUnits} categories={settings.options.stockCategories} />
       <MoveModal state={moving} onClose={() => setMoving(null)} />
       <HistoryModal item={history} onClose={() => setHistory(null)} onCount={(item) => { setHistory(null); setMoving({ item, type: 'sayim' }) }} />
@@ -384,6 +405,196 @@ function HistoryModal({ item, onClose, onCount }: { item: StockItem | null; onCl
       ) : (
         <div className="text-sm text-muted">Hareket yok.</div>
       )}
+    </Modal>
+  )
+}
+
+/**
+ * Kutu ve altlık sayımı: raftaki adet yazılır; açık (teslim edilmemiş) siparişlerde işaretli olanlar zaten
+ * ayrıldığı için düşülür ve stok bu sonuçla güncellenir. İsim (ölçü) ve birim maliyet de buradan düzeltilebilir.
+ */
+/** Bağlantıdaki sayım satırı: m = eşleşecek ad, n = yeni ad, c = rafta sayılan, u = birim maliyet */
+interface PresetRow {
+  m: string
+  n?: string
+  c?: number
+  u?: number
+}
+
+function parsePreset(raw: string | null): PresetRow[] | null {
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw)
+    return Array.isArray(v) ? v.filter((r) => r && typeof r.m === 'string') : null
+  } catch {
+    return null
+  }
+}
+
+/** Bağlantıdaki satırları kutu / altlık kalemleriyle ada göre eşleştirir (yeni ad, eski ad ya da adın başı) */
+function matchPreset(items: StockItem[], preset: PresetRow[]) {
+  const pool = items.filter((i) => i.category === BOX_CATEGORY || i.category === BOARD_CATEGORY)
+  const norm = (x: string) => x.toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ').trim()
+  const used = new Set<string>()
+  const hits = new Map<string, PresetRow>()
+  const missing: PresetRow[] = []
+  for (const p of preset) {
+    const names = [p.n, p.m].filter((x): x is string => Boolean(x)).map(norm)
+    let it = pool.find((i) => !used.has(i.id) && names.includes(norm(i.name)))
+    if (!it) it = pool.find((i) => !used.has(i.id) && norm(i.name).startsWith(norm(p.m)))
+    if (it) {
+      used.add(it.id)
+      hits.set(it.id, p)
+    } else missing.push(p)
+  }
+  return { hits, missing }
+}
+
+function PackagingCountModal({ items, preset, onClose }: { items: StockItem[]; preset?: PresetRow[] | null; onClose: () => void }) {
+  const toast = useToast()
+  const orders = useLiveQuery(() => db.orders.where('status').equals('onaylandi').toArray(), [])
+  const pack = useMemo(
+    () =>
+      [BOX_CATEGORY, BOARD_CATEGORY].map((c) => ({
+        category: c,
+        items: items.filter((i) => i.category === c).sort((a, b) => a.createdAt - b.createdAt),
+      })),
+    [items],
+  )
+  const [matched] = useState(() => (preset ? matchPreset(items, preset) : null))
+  const [rows, setRows] = useState<Record<string, { name: string; counted?: number; cost?: number }>>(() =>
+    Object.fromEntries(
+      items.map((i) => {
+        const p = matched?.hits.get(i.id)
+        return [i.id, { name: p?.n ?? i.name, counted: p?.c, cost: p?.u ?? (i.unitCost || undefined) }]
+      }),
+    ),
+  )
+  const [busy, setBusy] = useState(false)
+  if (!orders) return null
+  const reserved = reservedPackaging(orders)
+  const t = today()
+  const noBox = orders.filter((o) => !(o.boxes ?? []).some((b) => b.qty > 0)).sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate))
+  const pastDue = orders.filter((o) => o.deliveryDate < t && [...(o.boxes ?? []), ...(o.boards ?? [])].some((b) => b.qty > 0))
+  const set = (id: string, patch: Partial<{ name: string; counted?: number; cost?: number }>) => setRows((r) => ({ ...r, [id]: { ...r[id], ...patch } }))
+  const changed = items.filter((i) => {
+    const r = rows[i.id]
+    return r && (r.counted !== undefined || r.name.trim() !== i.name || (r.cost !== undefined && r.cost !== i.unitCost))
+  })
+  const orderList = (os: { no: number; deliveryDate: string }[]) => os.map((o) => `#${o.no} (${fmtDate(o.deliveryDate, 'd MMM')})`).join(', ')
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      await countPackaging(
+        changed.map((i) => ({ itemId: i.id, counted: rows[i.id].counted, name: rows[i.id].name, unitCost: rows[i.id].cost })),
+      )
+      toast(`${changed.length} kalem güncellendi`)
+      onClose()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Kutu / altlık sayımı"
+      wide
+      footer={
+        <>
+          <Button onClick={onClose}>Vazgeç</Button>
+          <Button variant="primary" disabled={busy || !changed.length} onClick={save}>
+            {busy ? 'Kaydediliyor…' : changed.length ? `${changed.length} kalemi kaydet` : 'Kaydet'}
+          </Button>
+        </>
+      }
+    >
+      {matched && (
+        <div className="mb-3 rounded-xl bg-accent-soft/60 p-3 text-sm text-accent-ink" data-testid="preset-note">
+          Bağlantıdan gelen sayım değerleri dolduruldu ({matched.hits.size} kalem). Kontrol edip “Kaydet”e basın.
+          {matched.missing.length > 0 && (
+            <div className="mt-1 text-amber-800">Eşleşmeyen: {matched.missing.map((m) => m.n ?? m.m).join(', ')} — elle girin.</div>
+          )}
+        </div>
+      )}
+      <p className="text-sm text-muted">
+        Rafta saydığınız adedi yazın. Teslim edilmemiş (açık) siparişlerde işaretli kutu ve altlıklar zaten ayrıldığı için düşülür;
+        stok kalan adetle güncellenir. Boş bıraktığınız kalemin stoğu değişmez.
+      </p>
+      {(noBox.length > 0 || pastDue.length > 0) && (
+        <div className="mt-3 space-y-1.5 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" data-testid="count-warnings">
+          <div className="flex items-center gap-1.5 font-medium">
+            <AlertTriangle size={15} /> Sayımdan önce kontrol edin
+          </div>
+          {noBox.length > 0 && (
+            <div>
+              Kutusu işaretlenmemiş açık siparişler: {orderList(noBox)}. Kutu kullanılacaksa önce siparişi düzenleyip kutuyu işaretleyin,
+              sonra sayımı girin.
+            </div>
+          )}
+          {pastDue.length > 0 && (
+            <div>
+              Teslim tarihi geçmiş ama “Teslim edildi” yapılmamış: {orderList(pastDue)}. Teslim edildiyse durumunu değiştirin; yoksa kutusu
+              ayrılmış sayılır.
+            </div>
+          )}
+          <Link to="/siparisler" className="inline-block font-medium underline">
+            Siparişlere git
+          </Link>
+        </div>
+      )}
+
+      <div className="mt-4 space-y-5">
+        {pack.map((g) => (
+          <section key={g.category}>
+            <h3 className="mb-2 font-display text-lg">{g.category}</h3>
+            {g.items.length === 0 && <p className="text-sm text-muted">Bu kategoride kalem yok.</p>}
+            <div className="space-y-3">
+              {g.items.map((i) => {
+                const r = rows[i.id] ?? { name: i.name }
+                const res = reserved.get(i.id)
+                const after = r.counted !== undefined ? r.counted - (res?.qty ?? 0) : undefined
+                return (
+                  <div key={i.id} className="rounded-xl border border-line p-3" data-count-item={i.name}>
+                    <Input
+                      aria-label="Kalem adı"
+                      className="h-10 font-medium"
+                      value={r.name}
+                      onChange={(e) => set(i.id, { name: e.target.value })}
+                      placeholder="Ör. Küçük kutu (21x21x20)"
+                    />
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_1.4fr]">
+                      <Field label="Rafta sayılan">
+                        <NumberInput integer aria-label="Rafta sayılan" value={r.counted} onChange={(v) => set(i.id, { counted: v })} placeholder="adet" />
+                      </Field>
+                      <Field label="Birim maliyet (₺)">
+                        <NumberInput aria-label="Birim maliyet" value={r.cost} onChange={(v) => set(i.id, { cost: v })} placeholder="₺" />
+                      </Field>
+                      <div className="col-span-2 rounded-lg bg-stone-50 px-3 py-2 text-sm sm:col-span-1" data-testid="count-result">
+                        <div className="text-muted">
+                          Açık siparişlerde: <b className="text-ink">{res?.qty ?? 0}</b>
+                          {res && <span className="text-xs"> · {orderList(res.orders)}</span>}
+                        </div>
+                        <div>
+                          Stok: {num(i.quantity)}
+                          {after !== undefined && (
+                            <>
+                              {' → '}
+                              <b className={after < 0 ? 'text-red-700' : 'text-ink'}>{num(after)}</b>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
     </Modal>
   )
 }

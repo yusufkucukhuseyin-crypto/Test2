@@ -487,6 +487,55 @@ export async function addStockMove(m: {
 }
 
 /** Hareketi geri alır (son hareketler için basit geri alma) */
+/** Açık (teslim edilmemiş) siparişlerde işaretli kutu ve altlıklar: kalem → adet ve siparişler */
+export function reservedPackaging(orders: Order[]): Map<string, { qty: number; orders: Order[] }> {
+  const out = new Map<string, { qty: number; orders: Order[] }>()
+  for (const o of orders) {
+    if (o.status !== 'onaylandi') continue
+    for (const b of [...(o.boxes ?? []), ...(o.boards ?? [])]) {
+      if (b.qty <= 0) continue
+      const cur = out.get(b.itemId) ?? { qty: 0, orders: [] }
+      cur.qty += b.qty
+      if (!cur.orders.includes(o)) cur.orders.push(o)
+      out.set(b.itemId, cur)
+    }
+  }
+  return out
+}
+
+/**
+ * Kutu / altlık sayımı: raftaki sayılan adetten açık siparişlere ayrılmış adet düşülür ve stok buna eşitlenir
+ * (sayım hareketi). İsim ve birim maliyet verilmişse güncellenir.
+ */
+export async function countPackaging(rows: { itemId: string; counted?: number; name?: string; unitCost?: number }[]) {
+  await db.transaction('rw', [db.orders, db.stockItems, db.stockMoves], async () => {
+    const reserved = reservedPackaging(await db.orders.where('status').equals('onaylandi').toArray())
+    const now = Date.now()
+    for (const r of rows) {
+      const item = await db.stockItems.get(r.itemId)
+      if (!item) continue
+      const patch: Partial<StockItem> = {}
+      if (r.name && r.name.trim() && r.name.trim() !== item.name) patch.name = r.name.trim()
+      if (r.unitCost !== undefined && r.unitCost >= 0 && r.unitCost !== item.unitCost) patch.unitCost = r.unitCost
+      if (r.counted !== undefined) {
+        const res = reserved.get(item.id)?.qty ?? 0
+        patch.quantity = r.counted - res
+        await db.stockMoves.add({
+          id: uid(),
+          itemId: item.id,
+          type: 'sayim',
+          quantity: r.counted - res,
+          unitCost: patch.unitCost ?? item.unitCost,
+          date: today(),
+          note: res ? `Sayım: rafta ${r.counted}, açık siparişlere ayrılan ${res}` : `Sayım: rafta ${r.counted}`,
+          createdAt: now,
+        })
+      }
+      if (Object.keys(patch).length) await db.stockItems.update(item.id, { ...patch, updatedAt: now })
+    }
+  })
+}
+
 export async function deleteStockMove(id: string) {
   await db.transaction('rw', [db.stockItems, db.stockMoves], async () => {
     const m = await db.stockMoves.get(id)

@@ -130,7 +130,7 @@ export default function Stock() {
         </Card>
       ) : (
         <Card className="divide-y divide-line overflow-hidden">
-          <div className="hidden grid-cols-[1fr_120px_120px_120px_170px] gap-3 bg-stone-50 px-4 py-2 text-xs font-medium text-muted md:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_96px_100px_104px_216px] gap-3 bg-stone-50 px-4 py-2 text-xs font-medium text-muted lg:grid">
             <span>Malzeme</span>
             <span className="text-right">Miktar</span>
             <span className="text-right">Birim maliyet</span>
@@ -138,7 +138,7 @@ export default function Stock() {
             <span />
           </div>
           {list.map((s) => (
-            <div key={s.id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-4 py-3 md:grid-cols-[1fr_120px_120px_120px_170px]">
+            <div key={s.id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-4 py-3 lg:grid-cols-[minmax(0,1fr)_96px_100px_104px_216px]">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="truncate font-medium">{s.name}</span>
@@ -149,15 +149,17 @@ export default function Stock() {
                   {s.minQuantity ? ` · min ${num(s.minQuantity)} ${s.unit}` : ''}
                 </div>
               </div>
-              <div className={cx('text-right tabular-nums md:order-none', isLow(s) && 'text-red-600', s.quantity < 0 && 'font-semibold')}>
+              <div className={cx('text-right tabular-nums lg:order-none', isLow(s) && 'text-red-600', s.quantity < 0 && 'font-semibold')}>
                 {num(s.quantity)} {s.unit}
-                <div className="text-xs text-muted md:hidden">
+                <div className="text-xs text-muted lg:hidden">
                   {money(s.unitCost)}/{s.unit} · {money(Math.max(0, s.quantity) * s.unitCost)}
                 </div>
               </div>
-              <div className="hidden text-right tabular-nums md:block">{money(s.unitCost)}</div>
-              <div className="hidden text-right tabular-nums md:block">{money(Math.max(0, s.quantity) * s.unitCost)}</div>
-              <div className="col-span-2 flex justify-end gap-1 md:col-span-1">
+              <div className="hidden text-right whitespace-nowrap tabular-nums lg:block">{money(s.unitCost)}</div>
+              <div className="hidden text-right whitespace-nowrap tabular-nums lg:block" data-testid="stock-value">
+                {money(Math.max(0, s.quantity) * s.unitCost)}
+              </div>
+              <div className="col-span-2 flex justify-end gap-1 lg:col-span-1" data-testid="stock-actions">
                 <Button size="sm" variant="soft" icon={<PackagePlus size={15} />} onClick={() => setMoving({ item: s, type: 'giris' })}>
                   Alış
                 </Button>
